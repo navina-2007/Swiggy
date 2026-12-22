@@ -13,14 +13,16 @@ import artRoutes from './routes/art';
 import authRoutes from './routes/auth';
 import batchRoutes from './routes/batches';
 import campusRoutes from './routes/campuses';
-import demoRoutes from './routes/demo';
+import demoControlsRoutes from './routes/demoControls';
 import groupCartRoutes from './routes/groupCarts';
 import notificationRoutes from './routes/notifications';
 import orderRoutes from './routes/orders';
 import profileRoutes from './routes/profile';
 import restaurantRoutes from './routes/restaurants';
 import rewardRoutes from './routes/rewards';
+import riderRoutes from './routes/rider';
 import searchRoutes from './routes/search';
+import voucherRoutes from './routes/vouchers';
 
 export function createApp() {
   const app = express();
@@ -49,7 +51,7 @@ export function createApp() {
       pinoHttp({
         logger,
         autoLogging: {
-          ignore: (req) => req.url?.startsWith('/api/art/') || req.url === '/api/health',
+          ignore: (req) => req.url?.startsWith('/api/art/') || req.url?.startsWith('/images/') || req.url === '/api/health',
         },
       }),
     );
@@ -74,6 +76,8 @@ export function createApp() {
   app.use('/api/search', searchRoutes);
   app.use('/api/batches', batchRoutes);
   app.use('/api/orders', orderRoutes);
+  app.use('/api/vouchers', voucherRoutes);
+  app.use('/api/rider', riderRoutes);
   app.use('/api/rewards', rewardRoutes);
   app.get('/api/leaderboard', (req, res, next) => {
     req.url = '/leaderboard' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
@@ -81,7 +85,7 @@ export function createApp() {
   });
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/group-carts', groupCartRoutes);
-  app.use('/api', demoRoutes);
+  app.use('/api', demoControlsRoutes);
 
   // Unknown /api routes return JSON 404
   app.use('/api', notFoundHandler);

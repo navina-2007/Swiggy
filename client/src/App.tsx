@@ -6,15 +6,16 @@ import { AppShell } from '@/components/layout/AppShell';
 import { Skeleton, ToastViewport } from '@/components/ui/Primitives';
 import { apiFetch } from '@/lib/api';
 import { CartCheckoutPage } from '@/pages/app/CartCheckoutPage';
-import { DemoLabPage } from '@/pages/app/DemoLabPage';
 import { GroupOrdersPage } from '@/pages/app/GroupOrdersPage';
 import { HomePage } from '@/pages/app/HomePage';
 import { LiveTrackingPage } from '@/pages/app/LiveTrackingPage';
 import { NotificationsPage } from '@/pages/app/NotificationsPage';
+import { OffersPage } from '@/pages/app/OffersPage';
 import { OrdersPage } from '@/pages/app/OrdersPage';
 import { ProfilePage } from '@/pages/app/ProfilePage';
 import { RestaurantPage } from '@/pages/app/RestaurantPage';
 import { RewardsPage } from '@/pages/app/RewardsPage';
+import { RiderPanelPage } from '@/pages/app/RiderPanelPage';
 import { SearchPage } from '@/pages/app/SearchPage';
 import { LandingPage } from '@/pages/public/LandingPage';
 import { LoginPage } from '@/pages/public/LoginPage';
@@ -85,7 +86,6 @@ export function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
-            <Route path="/demo-lab" element={<DemoLabPage />} />
             <Route
               path="/onboarding"
               element={
@@ -104,16 +104,17 @@ export function App() {
                     <Routes>
                       <Route path="/" element={<HomePage />} />
                       <Route path="search" element={<SearchPage />} />
+                      <Route path="offers" element={<OffersPage />} />
                       <Route path="restaurants/:id" element={<RestaurantPage />} />
                       <Route path="cart" element={<CartCheckoutPage />} />
                       <Route path="orders" element={<OrdersPage />} />
                       <Route path="orders/:id/track" element={<LiveTrackingPage />} />
+                      <Route path="rider" element={<RiderPanelPage />} />
                       <Route path="rewards" element={<RewardsPage />} />
                       <Route path="groups" element={<GroupOrdersPage />} />
                       <Route path="groups/:code" element={<GroupOrdersPage />} />
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="profile" element={<ProfilePage />} />
-                      <Route path="demo-lab" element={<DemoLabPage />} />
                       <Route path="*" element={<Navigate to="/app" replace />} />
                     </Routes>
                   </AppShell>

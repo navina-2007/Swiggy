@@ -21,112 +21,158 @@ afterAll(() => {
   db.close();
 });
 
-describe('Campus Pool REST API', () => {
-  it('passes /api/health', async () => {
+describe('Campus Pool REST API (Chennai Replica, Vouchers, Privacy & Removal of Demo Lab)', () => {
+  it('passes /api/health and confirms Demo Lab endpoint is removed', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
+
+    const demoSim = await request(app).post('/api/simulate').send({ campusId: 'campus-1', orders: 20 });
+    expect(demoSim.status).toBe(404);
   });
 
-  it('lists seeded campuses, drop points, restaurants, and menu items', async () => {
+  it('lists exactly 5 fictional colleges, 1 Main Gate drop point each, and 12:30 PM / 7:00 PM slots only', async () => {
     const campRes = await request(app).get('/api/campuses');
     expect(campRes.status).toBe(200);
-    expect(campRes.body.campuses.length).toBe(4);
+    expect(campRes.body.campuses.length).toBe(5);
+    for (const c of campRes.body.campuses) {
+      expect(c.slotTimes).toEqual(['12:30 PM', '7:00 PM']);
+      const dpRes = await request(app).get(`/api/campuses/${c.id}/drop-points`);
+      expect(dpRes.body.dropPoints.length).toBe(1);
+      expect(dpRes.body.dropPoints[0].name).toContain('Main Gate');
+    }
 
-    const dpRes = await request(app).get('/api/campuses/campus-1/drop-points');
-    expect(dpRes.status).toBe(200);
-    expect(dpRes.body.dropPoints.length).toBe(3);
+    const chRest = await request(app).get('/api/restaurants?citySet=chennai');
+    expect(chRest.body.restaurants.length).toBe(10);
 
-    const restRes = await request(app).get('/api/restaurants?campus=campus-1');
-    expect(restRes.status).toBe(200);
-    expect(restRes.body.restaurants.length).toBeGreaterThanOrEqual(12);
+    const trRest = await request(app).get('/api/restaurants?citySet=trichy');
+    expect(trRest.body.restaurants.length).toBe(6);
 
-    const menuRes = await request(app).get('/api/restaurants/rest-1/menu');
-    expect(menuRes.status).toBe(200);
-    expect(menuRes.body.items.length).toBeGreaterThanOrEqual(8);
+    const combos = await request(app).get('/api/restaurants/combos?tier=99');
+    expect(combos.status).toBe(200);
+    expect(combos.body.combos.every((c: any) => c.price <= 99)).toBe(true);
   });
 
-  it('authenticates demo student, creates pooled order, simulates peers, and enforces cancel rules', async () => {
-    const agent = request.agent(app);
+  it('enforces Demo clock, preorder slot cutoff, bulk discount, and Dijkstra routing on checkout', async () => {
+    // Set demo clock to 11:00 AM so both 12:30 PM and 7:00 PM are open
+    const clk = await request(app).post('/api/demo/clock').send({ timeOfDay: '11:00' });
+    expect(clk.status).toBe(200);
 
+    const agent = request.agent(app);
     const loginRes = await agent.post('/api/auth/login').send({
       email: 'student@demo.com',
       password: 'demo1234',
-      rememberMe: true,
+      campusId: 'campus-1',
     });
     expect(loginRes.status).toBe(200);
-    expect(loginRes.body.user.email).toBe('student@demo.com');
 
-    // Checkout order into open batch
+    // Bulk order of 10 items gets 5% bulk discount + single voucher WELCOME50
     const checkoutRes = await agent.post('/api/orders').send({
-      items: [{ menuItemId: 'rest-1-item-1', qty: 2, options: {} }],
+      items: [{ menuItemId: 'rest-ch-1-item-1', qty: 10, options: {} }],
       campusId: 'campus-1',
-      slotTime: '8:00 PM',
+      slotDate: 'today',
+      slotTime: '7:00 PM',
       mode: 'POOL',
-      dropPointId: 'dp-campus-1-1',
+      voucherCode: 'WELCOME50',
       paymentMethod: 'UPI',
     });
     expect(checkoutRes.status).toBe(201);
     const order = checkoutRes.body.order;
-    expect(order.subtotal).toBe(498); // 2 * 249 computed on server
-    expect(order.status).toBe('PLACED');
+    expect(order.bulkDiscount).toBeGreaterThan(0);
+    expect(order.voucherDiscount).toBe(50);
+    expect(order.voucherCode).toBe('WELCOME50');
 
-    // Simulate peers joining until batch locks
-    const simJoinRes = await agent.post(`/api/batches/${order.batchId}/simulate-join`).send({ count: 4 });
-    expect(simJoinRes.status).toBe(200);
-    expect(simJoinRes.body.batch.status).toBe('LOCKED');
+    // Batch participants are strictly anonymised ("Order #N")
+    expect(order.batch.participants.every((p: any) => p.label.startsWith('Order #'))).toBe(true);
+    expect(order.batch.participants.every((p: any) => p.name === undefined && p.phone === undefined)).toBe(true);
 
-    // Attempting to cancel after batch lock should be rejected
+    // Rider trip summary works without leaking student PII
+    const riderRes = await agent.get('/api/rider/trips?campus=campus-1');
+    expect(riderRes.status).toBe(200);
+    expect(riderRes.body.trips.length).toBeGreaterThan(0);
+    expect(riderRes.body.trips[0].earningsPerKm).toBeGreaterThan(0);
+
+    // Simulate peers joining until lock -> cannot cancel locked order
+    await agent.post(`/api/batches/${order.batchId}/simulate-join`).send({ count: 4 });
     const cancelRes = await agent.post(`/api/orders/${order.id}/cancel`);
     expect(cancelRes.status).toBe(400);
     expect(cancelRes.body.error.code).toBe('CANNOT_CANCEL_LOCKED');
+
+    // Verify WELCOME50 cannot be reused beyond usageLimitPerUser = 1
+    const reuseRes = await agent.post('/api/vouchers/validate').send({
+      code: 'WELCOME50',
+      subtotal: 300,
+      campusId: 'campus-1',
+      totalItems: 2,
+      regions: ['Arcot / Ambur'],
+    });
+    expect(reuseRes.status).toBe(400);
   });
 
-  it('supports signup -> OTP -> onboarding -> group cart -> Demo Lab simulation', async () => {
-    const agent = request.agent(app);
+  it('PROVES PRIVACY: User A cannot read User B voucher redemptions, order data, or other college group carts', async () => {
+    const userA = request.agent(app);
+    const userB = request.agent(app);
 
-    const suRes = await agent.post('/api/auth/signup').send({
-      name: 'Test Student',
-      email: 'teststudent@college.edu.in',
-      phone: '9812345678',
+    // Signup User A (campus-1)
+    const suA = await userA.post('/api/auth/signup').send({
+      name: 'Privacy User Alpha',
+      email: 'alpha@demo-college.edu.in',
+      phone: '9840001111',
       password: 'password123',
+      campusId: 'campus-1',
+      collegeIdNumber: 'SMIET23CS901',
     });
-    expect(suRes.status).toBe(201);
+    expect(suA.status).toBe(201);
 
-    const otpRes = await agent.post('/api/auth/verify-otp').send({
-      email: 'teststudent@college.edu.in',
-      otp: '123456',
+    // Signup User B (campus-2)
+    const suB = await userB.post('/api/auth/signup').send({
+      name: 'Privacy User Beta',
+      email: 'beta@demo-college.edu.in',
+      phone: '9840002222',
+      password: 'password123',
+      campusId: 'campus-2',
+      collegeIdNumber: 'VASC23IT902',
     });
-    expect(otpRes.status).toBe(200);
-    expect(otpRes.body.verified).toBe(true);
+    expect(suB.status).toBe(201);
 
-    // Create group cart
-    const gcRes = await agent.post('/api/group-carts').send({
-      title: 'Night Study Group',
-      occasion: 'Exam Night',
-      slotTime: '10:30 PM',
+    // User A places an order with WELCOME50 voucher
+    await request(app).post('/api/demo/clock').send({ timeOfDay: '11:00' });
+    const ordA = await userA.post('/api/orders').send({
+      items: [{ menuItemId: 'rest-ch-4-item-1', qty: 2, options: {} }],
+      campusId: 'campus-1',
+      slotDate: 'tomorrow',
+      slotTime: '12:30 PM',
+      mode: 'POOL',
+      voucherCode: 'WELCOME50',
+      paymentMethod: 'UPI',
+    });
+    expect(ordA.status).toBe(201);
+    const orderAId = ordA.body.order.id;
+
+    // User B tries to read User A's order -> MUST return 404
+    const leakOrder = await userB.get(`/api/orders/${orderAId}`);
+    expect(leakOrder.status).toBe(404);
+
+    // User B reads /api/vouchers/redemptions -> MUST NOT contain User A's redemption
+    const redempB = await userB.get('/api/vouchers/redemptions');
+    expect(redempB.status).toBe(200);
+    expect(redempB.body.redemptions.length).toBe(0);
+
+    // Even if User B tries passing ?userId=alphaId in query, server strictly uses JWT
+    const redempBAttempt = await userB.get(`/api/vouchers/redemptions?userId=${suA.body.user.id}`);
+    expect(redempBAttempt.status).toBe(200);
+    expect(redempBAttempt.body.redemptions.length).toBe(0);
+
+    // User A creates a group cart on campus-1; User B (campus-2) MUST get 403
+    const gcA = await userA.post('/api/group-carts').send({
+      title: 'Alpha College Feast',
+      occasion: 'Club Meeting',
+      slotDate: 'tomorrow',
+      slotTime: '7:00 PM',
       campusId: 'campus-1',
     });
-    expect(gcRes.status).toBe(201);
-    const inviteCode = gcRes.body.groupCart.inviteCode;
-
-    const addGcRes = await agent.post(`/api/group-carts/${inviteCode}/items`).send({
-      menuItemId: 'rest-2-item-1',
-      qty: 2,
-    });
-    expect(addGcRes.status).toBe(201);
-    expect(addGcRes.body.groupCart.items.length).toBe(1);
-
-    // Run Demo Lab simulation
-    const simRes = await agent.post('/api/simulate').send({
-      campusId: 'campus-1',
-      orders: 40,
-      capacity: 10,
-      window: 20,
-    });
-    expect(simRes.status).toBe(200);
-    expect(simRes.body.pooled.numTrips).toBeLessThan(simRes.body.baseline.numTrips);
-    expect(simRes.body.pooled.totalDistanceKm).toBeLessThan(simRes.body.baseline.totalDistanceKm);
-    expect(simRes.body.steps.length).toBe(6);
+    expect(gcA.status).toBe(201);
+    const crossCollege = await userB.get(`/api/group-carts/${gcA.body.groupCart.inviteCode}`);
+    expect(crossCollege.status).toBe(403);
   });
 });

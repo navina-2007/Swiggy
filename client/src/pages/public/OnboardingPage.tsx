@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Check, MapPin, Search } from 'lucide-react';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CUISINE_OPTIONS, type DietPreference } from '@shared/constants';
+import { CUISINE_OPTIONS, FICTIONAL_COLLEGE_DISCLAIMER, type DietPreference } from '@shared/constants';
 import type { Campus } from '@shared/types';
 import { CampusPoolLogo } from '@/components/illustrations/CampusPoolArt';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
@@ -18,12 +18,14 @@ export const OnboardingPage: React.FC = () => {
 
   const [campusSearch, setCampusSearch] = useState('');
   const [campusId, setCampusId] = useState(profile?.campusId || 'campus-1');
-  const [hostel, setHostel] = useState(profile?.hostel || 'Sahyadri Hostel A');
+  const [hostel, setHostel] = useState(profile?.hostel || 'Kurinji Boys Hostel A');
   const [room, setRoom] = useState(profile?.room || '204');
-  const [phone, setPhone] = useState(user?.phone || '9876543210');
+  const [phone, setPhone] = useState(user?.phone || '9840123456');
   const [diet, setDiet] = useState<DietPreference>(profile?.diet || 'veg');
   const [budgetMax, setBudgetMax] = useState(profile?.budgetMax || 300);
-  const [cuisines, setCuisines] = useState<string[]>(profile?.cuisines?.length ? profile.cuisines : ['Biryani', 'South Indian']);
+  const [cuisines, setCuisines] = useState<string[]>(
+    profile?.cuisines?.length ? profile.cuisines : ['Biryani', 'South Indian'],
+  );
   const [notifyBatchClosing, setNotifyBatchClosing] = useState(true);
   const [notifyFeeDrop, setNotifyFeeDrop] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -79,16 +81,9 @@ export const OnboardingPage: React.FC = () => {
           <span className="text-xs font-bold text-muted-foreground">Step {step} of 4</span>
         </div>
 
-        {/* Progress Bar */}
         <div className="grid grid-cols-4 gap-2" aria-label="Onboarding progress">
           {[1, 2, 3, 4].map((s) => (
-            <div
-              key={s}
-              className={cn(
-                'h-2 rounded-full transition-colors',
-                s <= step ? 'bg-primary' : 'bg-border',
-              )}
-            />
+            <div key={s} className={cn('h-2 rounded-full transition-colors', s <= step ? 'bg-primary' : 'bg-border')} />
           ))}
         </div>
 
@@ -96,9 +91,9 @@ export const OnboardingPage: React.FC = () => {
           {step === 1 && (
             <div className="space-y-4">
               <div>
-                <h1 className="font-display text-2xl font-extrabold">Pick your campus</h1>
+                <h1 className="font-display text-2xl font-extrabold">Confirm your college campus</h1>
                 <p className="text-sm text-muted-foreground mt-1">
-                  We tailor batches, drop points, and nearby kitchens to your college.
+                  All pooled deliveries arrive at your college&apos;s single Main Gate pickup point.
                 </p>
               </div>
               <div className="relative">
@@ -126,7 +121,7 @@ export const OnboardingPage: React.FC = () => {
                       <div>
                         <p className="font-display font-bold text-sm">{c.name}</p>
                         <p className="text-xs text-muted-foreground">
-                          {c.city} • {c.distanceFromCityKm} km from city hub
+                          {c.city} • {c.distanceFromCityKm} km from food hub
                         </p>
                       </div>
                     </div>
@@ -146,12 +141,12 @@ export const OnboardingPage: React.FC = () => {
               <div>
                 <h1 className="font-display text-2xl font-extrabold">Hostel & contact details</h1>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Helps riders and hostel split-bill friends locate you quickly.
+                  Private to your account — never shared with other students in a batch.
                 </p>
               </div>
               <div>
                 <label htmlFor="ob-hostel" className="block text-xs font-bold mb-1.5">Hostel / Block Name</label>
-                <Input id="ob-hostel" value={hostel} onChange={(e) => setHostel(e.target.value)} placeholder="Sahyadri Hostel A" />
+                <Input id="ob-hostel" value={hostel} onChange={(e) => setHostel(e.target.value)} placeholder="Kurinji Boys Hostel A" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -160,7 +155,7 @@ export const OnboardingPage: React.FC = () => {
                 </div>
                 <div>
                   <label htmlFor="ob-phone" className="block text-xs font-bold mb-1.5">Mobile Number</label>
-                  <Input id="ob-phone" value={phone} maxLength={10} onChange={(e) => setPhone(e.target.value)} placeholder="9876543210" />
+                  <Input id="ob-phone" value={phone} maxLength={10} onChange={(e) => setPhone(e.target.value)} placeholder="9840123456" />
                 </div>
               </div>
             </div>
@@ -171,16 +166,16 @@ export const OnboardingPage: React.FC = () => {
               <div>
                 <h1 className="font-display text-2xl font-extrabold">Diet & meal budget</h1>
                 <p className="text-sm text-muted-foreground mt-1">
-                  We pack veg and non-veg orders in separate thermal compartments.
+                  Veg and non-veg orders are packed in separate thermal bags.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 {(
                   [
-                    { id: 'veg', label: 'Pure Veg 🥗' },
-                    { id: 'non-veg', label: 'Non-Veg 🍗' },
-                    { id: 'eggetarian', label: 'Eggetarian 🥚' },
-                    { id: 'jain', label: 'Jain (No Onion/Garlic) 🌿' },
+                    { id: 'veg', label: 'Pure Veg' },
+                    { id: 'non-veg', label: 'Non-Veg' },
+                    { id: 'eggetarian', label: 'Eggetarian' },
+                    { id: 'jain', label: 'Jain (No Onion/Garlic)' },
                   ] as const
                 ).map((d) => (
                   <button
@@ -220,7 +215,7 @@ export const OnboardingPage: React.FC = () => {
               <div>
                 <h1 className="font-display text-2xl font-extrabold">Cravings & alerts</h1>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Pick favourite cuisines and get pinged when a batch hits ₹9.
+                  Get notified when your 12:30 PM or 7:00 PM batch hits ₹9 delivery.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -233,9 +228,7 @@ export const OnboardingPage: React.FC = () => {
                       onClick={() => toggleCuisine(c)}
                       className={cn(
                         'rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer',
-                        active
-                          ? 'bg-primary text-white border-primary'
-                          : 'bg-surface border-border hover:border-primary/40',
+                        active ? 'bg-primary text-white border-primary' : 'bg-surface border-border hover:border-primary/40',
                       )}
                     >
                       {c}
@@ -245,7 +238,7 @@ export const OnboardingPage: React.FC = () => {
               </div>
               <div className="space-y-2.5 pt-2 border-t border-border">
                 <label className="flex items-center justify-between text-sm cursor-pointer">
-                  <span>Notify me when a batch closes soon</span>
+                  <span>Notify me before slot cutoff (45 min)</span>
                   <input
                     type="checkbox"
                     checked={notifyBatchClosing}
@@ -296,6 +289,8 @@ export const OnboardingPage: React.FC = () => {
             </div>
           </div>
         </Card>
+
+        <p className="text-center text-[11px] text-muted-foreground">{FICTIONAL_COLLEGE_DISCLAIMER}</p>
       </PageTransition>
     </div>
   );

@@ -7,6 +7,7 @@ export interface CartItem {
   menuItemId: string;
   restaurantId: string;
   restaurantName: string;
+  region?: string;
   name: string;
   isVeg: boolean;
   imageUrl: string;
@@ -18,14 +19,17 @@ export interface CartItem {
 interface CartState {
   items: CartItem[];
   notes: string;
-  couponCode: string | null;
+  voucherCode: string | null;
   redeemPoints: number;
+  comboId: string | null;
   addItem: (item: MenuItem, qty: number, options: Record<string, string[]>, unitPrice: number) => void;
   updateQty: (key: string, delta: number) => void;
   removeItem: (key: string) => void;
   setNotes: (notes: string) => void;
+  setVoucherCode: (code: string | null) => void;
   setCouponCode: (code: string | null) => void;
   setRedeemPoints: (pts: number) => void;
+  setComboId: (id: string | null) => void;
   clearCart: () => void;
   setItemsDirectly: (items: CartItem[]) => void;
 }
@@ -42,8 +46,9 @@ export const useCartStore = create<CartState>()(
     (set, get) => ({
       items: [],
       notes: '',
-      couponCode: null,
+      voucherCode: null,
       redeemPoints: 0,
+      comboId: null,
 
       addItem: (menuItem, qty, options, unitPrice) => {
         const key = makeCartKey(menuItem.id, options);
@@ -61,6 +66,7 @@ export const useCartStore = create<CartState>()(
                 menuItemId: menuItem.id,
                 restaurantId: menuItem.restaurantId,
                 restaurantName: menuItem.restaurantName || 'Campus Kitchen',
+                region: menuItem.region,
                 name: menuItem.name,
                 isVeg: menuItem.isVeg,
                 imageUrl: menuItem.imageUrl,
@@ -82,9 +88,11 @@ export const useCartStore = create<CartState>()(
 
       removeItem: (key) => set({ items: get().items.filter((i) => i.key !== key) }),
       setNotes: (notes) => set({ notes }),
-      setCouponCode: (couponCode) => set({ couponCode }),
+      setVoucherCode: (voucherCode) => set({ voucherCode }),
+      setCouponCode: (voucherCode) => set({ voucherCode }),
       setRedeemPoints: (redeemPoints) => set({ redeemPoints }),
-      clearCart: () => set({ items: [], notes: '', couponCode: null, redeemPoints: 0 }),
+      setComboId: (comboId) => set({ comboId }),
+      clearCart: () => set({ items: [], notes: '', voucherCode: null, redeemPoints: 0, comboId: null }),
       setItemsDirectly: (items) => set({ items }),
     }),
     {

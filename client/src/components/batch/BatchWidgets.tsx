@@ -1,16 +1,16 @@
 import { ALGO_CONSTANTS, FEE_TIERS } from '@shared/constants';
 import type { Batch } from '@shared/types';
-import { Flame, Sparkles, Users } from 'lucide-react';
+import { Bike, Flame, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { CircularProgressRing } from '@/components/motion/MotionPrimitives';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { cn, formatCountdown } from '@/lib/utils';
+import { cn, formatCountdown, formatINR } from '@/lib/utils';
 
 export const SteppedFeeTierBar: React.FC<{
   orderCount: number;
   capacity?: number;
   hasDropPoint?: boolean;
-}> = ({ orderCount, capacity = ALGO_CONSTANTS.BATCH_CAPACITY, hasDropPoint = false }) => {
+}> = ({ orderCount, capacity = ALGO_CONSTANTS.BATCH_CAPACITY, hasDropPoint = true }) => {
   const ratio = Math.min(1, orderCount / Math.max(1, capacity));
   const activeIdx = FEE_TIERS.findIndex((t) => ratio >= t.minRatio && ratio < t.maxRatio);
   const currentIdx = activeIdx === -1 ? FEE_TIERS.length - 1 : activeIdx;
@@ -26,7 +26,7 @@ export const SteppedFeeTierBar: React.FC<{
           Dynamic Pool Fee Tier
         </span>
         <span className="text-xs font-semibold text-muted-foreground">
-          {orderCount}/{capacity} orders
+          {orderCount} orders, 1 rider, 1 trip
         </span>
       </div>
 
@@ -57,7 +57,7 @@ export const SteppedFeeTierBar: React.FC<{
         {nextTier ? (
           <p className="font-medium text-charcoal dark:text-zinc-200">
             <span className="font-bold text-primary">
-              {needed} more {needed === 1 ? 'student' : 'students'}
+              {needed} more {needed === 1 ? 'order' : 'orders'}
             </span>{' '}
             to unlock <span className="font-bold">₹{nextTier.fee}</span> delivery!
           </p>
@@ -67,7 +67,7 @@ export const SteppedFeeTierBar: React.FC<{
           </p>
         )}
         {hasDropPoint && (
-          <Badge variant="success">+₹5 Drop-Point Discount Active</Badge>
+          <Badge variant="success">-₹5 Main Gate Discount</Badge>
         )}
       </div>
     </div>
@@ -91,7 +91,8 @@ export const LiveBatchCard: React.FC<{
   const countdown = formatCountdown(batch.closesAt, nowMs);
   const restNames = batch.restaurants.length
     ? batch.restaurants.slice(0, 3).map((r) => r.name).join(' • ')
-    : 'Open for nearby kitchens';
+    : 'Open for nearby Chennai kitchens';
+  const savingsVsSolo = Math.max(0, 78 - Math.max(0, batch.feeTier - 5));
 
   return (
     <Card
@@ -105,50 +106,41 @@ export const LiveBatchCard: React.FC<{
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant={batch.status === 'OPEN' ? 'orange' : 'success'}>
               <Flame className="h-3 w-3" />
-              {batch.slotTime} Slot
+              {batch.slotDate === 'tomorrow' ? 'Tomorrow • ' : ''}
+              {batch.slotTime}
             </Badge>
             <span
               aria-live="polite"
               className="text-xs font-semibold text-muted-foreground tabular-nums"
             >
-              closes in <span className="text-primary font-bold">{countdown}</span>
+              locks in <span className="text-primary font-bold">{countdown}</span>
             </span>
           </div>
           <p className="mt-2 font-display font-bold text-sm truncate" title={restNames}>
             {restNames}
           </p>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Current fee: <span className="font-bold text-success text-sm">₹{batch.feeTier}</span>{' '}
-            <span className="line-through opacity-60">₹78 solo</span>
+          <div className="flex flex-wrap items-center gap-2 mt-1 text-xs">
+            <span className="font-bold text-success text-sm">₹{batch.feeTier}</span>
+            <span className="line-through text-muted-foreground opacity-70">₹78 solo</span>
+            <Badge variant="success">Save ₹{savingsVsSolo}</Badge>
+          </div>
+          <p className="text-[11px] font-semibold text-muted-foreground mt-1 flex items-center gap-1.5">
+            <Bike className="h-3.5 w-3.5 text-primary" />
+            {batch.orderCount} orders, 1 rider, 1 trip
+            {batch.estimatedRiderEarnings ? ` • Rider earns ${formatINR(batch.estimatedRiderEarnings)}` : ''}
           </p>
         </div>
 
         <CircularProgressRing current={batch.orderCount} total={batch.capacity} size={56} />
       </div>
 
-      {/* Participants avatars & next tier hint */}
-      <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/70">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex -space-x-2">
-            {batch.participants.slice(0, 4).map((p) => (
-              <img
-                key={p.userId}
-                src={p.avatarUrl || `/api/art/avatar/${encodeURIComponent(p.name)}.svg`}
-                alt={p.name}
-                title={`${p.name} (${p.hostel})`}
-                className="w-7 h-7 rounded-full border-2 border-surface object-cover bg-primary/10"
-              />
-            ))}
-            {batch.participants.length > 4 && (
-              <span className="w-7 h-7 rounded-full border-2 border-surface bg-muted text-[10px] font-bold flex items-center justify-center">
-                +{batch.participants.length - 4}
-              </span>
-            )}
-          </div>
+      {/* Anonymised "Same trip" labels only — never student names */}
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/70">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          <ShieldCheck className="h-3.5 w-3.5 text-success shrink-0" />
           <span className="text-[11px] text-muted-foreground truncate">
-            {batch.nextTierNeeded
-              ? `${batch.nextTierNeeded} more → ₹${batch.nextTierFee}`
-              : 'Max discount!'}
+            {batch.participants.slice(0, 3).map((p) => (p.isSelf ? `${p.label} (You)` : p.label)).join(', ')}
+            {batch.participants.length > 3 ? ` +${batch.participants.length - 3}` : ''}
           </span>
         </div>
 
@@ -159,10 +151,10 @@ export const LiveBatchCard: React.FC<{
               variant="outline"
               disabled={simulating}
               onClick={() => onSimulateJoin(batch.id)}
-              title="Simulate other students joining this batch"
+              title="Simulate more orders from your same college joining"
             >
               <Users className="h-3.5 w-3.5" />
-              +2 Peers
+              +2
             </Button>
           )}
           {onJoin && (

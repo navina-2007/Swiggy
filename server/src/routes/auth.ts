@@ -25,12 +25,19 @@ const authLimiter = rateLimit({
 
 router.post('/signup', authLimiter, validateBody(signupSchema), async (req, res, next) => {
   try {
-    const { name, email, phone, password } = req.body;
+    const { name, email, phone, password, campusId, collegeIdNumber } = req.body;
     const db = getDb();
     const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email);
     if (existing) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists.', {
         email: 'Already registered',
+      });
+    }
+
+    const campusRow = db.prepare('SELECT * FROM campuses WHERE id = ?').get(campusId) as any;
+    if (!campusRow) {
+      throw new AppError(400, 'INVALID_CAMPUS', 'Please select a valid college campus.', {
+        campusId: 'Invalid college selected',
       });
     }
 
@@ -47,13 +54,13 @@ router.post('/signup', authLimiter, validateBody(signupSchema), async (req, res,
       ).run(userId, name, email.toLowerCase(), phone, hash, `/api/art/avatar/${avatarSlug}.svg`, createdAt);
 
       db.prepare(
-        `INSERT INTO student_profiles (user_id, campus_id, hostel, room, diet, budget_min, budget_max, cuisines_json, points, tier, onboarded, referral_code)
-         VALUES (?, 'campus-1', 'Hostel A', '101', 'veg', 100, 300, '[]', 100, 'Bronze', 0, ?)`,
-      ).run(userId, referralCode);
+        `INSERT INTO student_profiles (user_id, campus_id, college_id_number, hostel, room, diet, budget_min, budget_max, cuisines_json, points, tier, onboarded, referral_code)
+         VALUES (?, ?, ?, 'Hostel A', '101', 'veg', 100, 300, '[]', 100, 'Bronze', 0, ?)`,
+      ).run(userId, campusId, collegeIdNumber.trim().toUpperCase(), referralCode);
 
       db.prepare(
         `INSERT INTO rewards (id, user_id, type, points, note, created_at)
-         VALUES (?, ?, 'BONUS', 100, 'Welcome to Campus Pool! 🎉', ?)`,
+         VALUES (?, ?, 'BONUS', 100, 'Welcome to Campus Pool!', ?)`,
       ).run(`rew-${Date.now()}`, userId, createdAt);
     });
     tx();
@@ -63,7 +70,7 @@ router.post('/signup', authLimiter, validateBody(signupSchema), async (req, res,
       userId,
       'WELCOME',
       'Welcome to Campus Pool!',
-      'Complete your campus profile and join your first hostel batch to unlock ₹9 delivery.',
+      `Verified for ${campusRow.short_name}. Join your 12:30 PM or 7:00 PM Main Gate batch to unlock ₹9 delivery.`,
     );
 
     const token = signToken(userId, true);
@@ -71,12 +78,11 @@ router.post('/signup', authLimiter, validateBody(signupSchema), async (req, res,
 
     const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     const profileRow = db.prepare('SELECT * FROM student_profiles WHERE user_id = ?').get(userId);
-    const campusRow = db.prepare('SELECT * FROM campuses WHERE id = ?').get('campus-1');
 
     res.status(201).json({
       user: mapUser(userRow),
       profile: mapProfile(profileRow),
-      campus: campusRow ? mapCampus(campusRow) : null,
+      campus: mapCampus(campusRow),
       otpRequired: true,
     });
   } catch (err) {
@@ -102,7 +108,7 @@ router.post('/verify-otp', authLimiter, validateBody(verifyOtpSchema), (req, res
 
 router.post('/login', authLimiter, validateBody(loginSchema), async (req, res, next) => {
   try {
-    const { email, password, rememberMe } = req.body;
+    const { email, password, rememberMe, campusId, collegeIdNumber } = req.body;
     const db = getDb();
     const userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email) as any;
     if (!userRow) {
@@ -112,6 +118,16 @@ router.post('/login', authLimiter, validateBody(loginSchema), async (req, res, n
     const ok = await bcrypt.compare(password, userRow.password_hash);
     if (!ok) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    }
+
+    if (campusId) {
+      const campusExists = db.prepare('SELECT id FROM campuses WHERE id = ?').get(campusId);
+      if (!campusExists) {
+        throw new AppError(400, 'INVALID_CAMPUS', 'Selected college campus does not exist.');
+      }
+      db.prepare(
+        `UPDATE student_profiles SET campus_id = ?, college_id_number = COALESCE(NULLIF(?, ''), college_id_number) WHERE user_id = ?`,
+      ).run(campusId, collegeIdNumber ? collegeIdNumber.trim().toUpperCase() : '', userRow.id);
     }
 
     const token = signToken(userRow.id, rememberMe);

@@ -3,9 +3,10 @@ import { AlertTriangle, ArrowLeft, Clock, MapPin, Minus, Plus, Search, Star } fr
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ALGO_CONSTANTS } from '@shared/constants';
-import type { MenuItem, Restaurant } from '@shared/types';
+import type { BudgetCombo, MenuItem, Restaurant } from '@shared/types';
 import { VegMarker } from '@/components/illustrations/CampusPoolArt';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
+import { FoodImage } from '@/components/ui/FoodImage';
 import { Badge, Button, Card, Input, Modal, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/lib/api';
 import { cn, formatINR } from '@/lib/utils';
@@ -16,7 +17,7 @@ export const RestaurantPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { campus, pushToast } = useAppStore();
-  const { items: cartItems, addItem, updateQty } = useCartStore();
+  const { items: cartItems, addItem, updateQty, setComboId } = useCartStore();
 
   const [menuQuery, setMenuQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
@@ -34,7 +35,7 @@ export const RestaurantPage: React.FC = () => {
   const { data: menuData, isLoading: menuLoading } = useQuery({
     queryKey: ['restaurant-menu', id],
     queryFn: () =>
-      apiFetch<{ restaurantName: string; categories: string[]; items: MenuItem[] }>(
+      apiFetch<{ restaurantName: string; categories: string[]; items: MenuItem[]; combos: BudgetCombo[] }>(
         `/api/restaurants/${id}/menu`,
       ),
     enabled: Boolean(id),
@@ -48,7 +49,6 @@ export const RestaurantPage: React.FC = () => {
     }
   }, [categories, activeCategory]);
 
-  // Scroll-spy for category tabs
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -61,7 +61,6 @@ export const RestaurantPage: React.FC = () => {
       },
       { rootMargin: '-140px 0px -65% 0px' },
     );
-
     Object.values(sectionRefs.current).forEach((el) => {
       if (el) observer.observe(el);
     });
@@ -77,7 +76,6 @@ export const RestaurantPage: React.FC = () => {
       it.description.toLowerCase().includes(menuQuery.toLowerCase()),
   );
 
-  // Mixed-restaurant check (max 3 per batch)
   const cartRestaurants = new Set(cartItems.map((c) => c.restaurantId));
   const exceedsThreeRestaurants =
     restaurant && !cartRestaurants.has(restaurant.id) && cartRestaurants.size >= ALGO_CONSTANTS.MAX_PICKUPS_PER_TRIP;
@@ -85,11 +83,7 @@ export const RestaurantPage: React.FC = () => {
   const openCustomise = (item: MenuItem) => {
     const defaults: Record<string, string[]> = {};
     for (const grp of item.options) {
-      if (grp.required && grp.choices.length > 0) {
-        defaults[grp.name] = [grp.choices[0].label];
-      } else {
-        defaults[grp.name] = [];
-      }
+      defaults[grp.name] = grp.required && grp.choices.length > 0 ? [grp.choices[0].label] : [];
     }
     setSelectedOptions(defaults);
     setCustomisingItem(item);
@@ -112,7 +106,7 @@ export const RestaurantPage: React.FC = () => {
     if (exceedsThreeRestaurants) {
       pushToast({
         title: 'Max 3 restaurants per pooled batch',
-        description: 'You can checkout your current cart or switch to Solo delivery.',
+        description: 'Checkout your current cart or switch to Solo delivery.',
         variant: 'warning',
       });
       return;
@@ -126,9 +120,8 @@ export const RestaurantPage: React.FC = () => {
   if (restLoading || menuLoading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-48" />
+        <Skeleton className="h-52" />
         <Skeleton className="h-12" />
-        <Skeleton className="h-32" />
         <Skeleton className="h-32" />
       </div>
     );
@@ -152,25 +145,29 @@ export const RestaurantPage: React.FC = () => {
         <ArrowLeft className="h-4 w-4" /> Back
       </button>
 
-      {/* Restaurant Hero Banner */}
+      {/* Hero Banner with crisp gradient overlay */}
       <Card className="overflow-hidden">
-        <div className="relative h-44 sm:h-52">
-          <img src={restaurant.coverUrl} alt={restaurant.name} className="w-full h-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+        <div className="relative h-48 sm:h-56">
+          <FoodImage
+            src={restaurant.coverUrl}
+            alt={restaurant.name}
+            containerClassName="w-full h-full"
+            overlayGradient
+            priority
+          />
           <div className="absolute bottom-4 left-4 right-4 text-white flex flex-wrap items-end justify-between gap-3">
             <div>
-              <Badge variant="success" className="mb-2 bg-success text-white border-none">
-                Batch Available • Up to 3 Kitchens
-              </Badge>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold">{restaurant.name}</h1>
-              <p className="text-xs sm:text-sm text-white/85">{restaurant.cuisines.join(' • ')}</p>
+              <div className="flex items-center gap-2 mb-2">
+                <Badge variant="orange" className="bg-primary text-white border-none">{restaurant.region}</Badge>
+                <Badge variant="success" className="bg-success text-white border-none">{restaurant.priceRange}</Badge>
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold drop-shadow">{restaurant.name}</h1>
+              <p className="text-xs sm:text-sm text-white/90">{restaurant.cuisines.join(' • ')}</p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-xl bg-white/95 text-charcoal px-3 py-1.5 text-xs font-bold flex items-center gap-1">
-                <Star className="h-3.5 w-3.5 fill-warning text-warning" />
-                {restaurant.rating.toFixed(1)} ({restaurant.reviewCount})
-              </span>
-            </div>
+            <span className="rounded-xl bg-white/95 text-charcoal px-3 py-1.5 text-xs font-bold flex items-center gap-1 shadow">
+              <Star className="h-3.5 w-3.5 fill-warning text-warning" />
+              {restaurant.rating.toFixed(1)} ({restaurant.reviewCount})
+            </span>
           </div>
         </div>
         <div className="px-4 py-3 flex flex-wrap items-center gap-4 text-xs text-muted-foreground bg-surface">
@@ -178,22 +175,69 @@ export const RestaurantPage: React.FC = () => {
             <Clock className="h-4 w-4 text-primary" /> {restaurant.prepTimeMin} min prep
           </span>
           <span className="flex items-center gap-1 font-semibold">
-            <MapPin className="h-4 w-4 text-primary" /> {restaurant.distanceKm ?? 9.5} km from {campus?.shortName || 'campus'}
+            <MapPin className="h-4 w-4 text-primary" /> {restaurant.distanceKm ?? 20} km from {campus?.shortName || 'campus'}
           </span>
           <VegMarker isVeg={restaurant.isVeg} />
-          <span>{restaurant.isVeg ? '100% Pure Veg Kitchen' : 'Veg & Non-Veg (packed separately)'}</span>
+          <span>{restaurant.isVeg ? '100% Pure Veg Kitchen' : 'Veg & Non-Veg (separate thermal bags)'}</span>
         </div>
       </Card>
 
-      {/* Mixed-restaurant Cart Warning */}
+      {/* Budget Combos for this restaurant */}
+      {(menuData?.combos || []).length > 0 && (
+        <div className="space-y-2.5">
+          <h2 className="font-display text-base font-extrabold">Student Budget Combos</h2>
+          <div className="grid md:grid-cols-2 gap-3">
+            {menuData!.combos.map((combo) => (
+              <Card key={combo.id} className="p-3.5 flex items-center gap-3 border-primary/30 bg-primary/5">
+                <FoodImage src={combo.imageUrl} alt={combo.title} containerClassName="w-20 h-20 rounded-xl shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <Badge variant="orange" className="text-[10px]">Under ₹{combo.tierCap}</Badge>
+                  <p className="font-display font-bold text-sm truncate mt-1">{combo.title}</p>
+                  <p className="text-xs text-primary font-extrabold">
+                    {formatINR(combo.price)}{' '}
+                    <span className="line-through text-muted-foreground font-normal">{formatINR(combo.originalPrice)}</span>
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setComboId(combo.id);
+                    const first = combo.items[0];
+                    if (!first) return;
+                    addItem(
+                      {
+                        id: first.menuItemId,
+                        restaurantId: combo.restaurantId,
+                        restaurantName: combo.restaurantName,
+                        category: 'Combo',
+                        region: combo.region,
+                        name: `${combo.title} (Combo)`,
+                        description: combo.description,
+                        price: combo.price,
+                        isVeg: combo.isVeg,
+                        imageUrl: combo.imageUrl,
+                        options: [],
+                      },
+                      1,
+                      {},
+                      combo.price,
+                    );
+                    pushToast({ title: `Added ${combo.title}!`, variant: 'success' });
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add
+                </Button>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
       {exceedsThreeRestaurants && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-warning/40 bg-warning/15 p-3.5 flex items-center justify-between gap-3 text-xs font-semibold"
-        >
+        <div role="alert" className="rounded-2xl border border-warning/40 bg-warning/15 p-3.5 flex items-center justify-between gap-3 text-xs font-semibold">
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
-            Your cart already has {cartRestaurants.size} restaurants (pooled batches allow max {ALGO_CONSTANTS.MAX_PICKUPS_PER_TRIP}).
+            Cart already has {cartRestaurants.size} restaurants (max {ALGO_CONSTANTS.MAX_PICKUPS_PER_TRIP} per pooled trip).
           </span>
           <Button size="sm" variant="outline" onClick={() => navigate('/app/cart')}>
             View Cart
@@ -201,7 +245,7 @@ export const RestaurantPage: React.FC = () => {
         </div>
       )}
 
-      {/* Sticky Category Tabs + Menu Search */}
+      {/* Sticky Category Tabs + Search */}
       <div className="sticky top-14 md:top-0 z-20 bg-background/95 backdrop-blur py-2.5 space-y-2.5 border-b border-border/70">
         <div className="relative">
           <Search className="h-4 w-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -222,9 +266,7 @@ export const RestaurantPage: React.FC = () => {
               }}
               className={cn(
                 'shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer',
-                activeCategory === cat
-                  ? 'bg-primary text-white'
-                  : 'bg-surface border border-border hover:border-primary/40',
+                activeCategory === cat ? 'bg-primary text-white' : 'bg-surface border border-border hover:border-primary/40',
               )}
             >
               {cat}
@@ -248,17 +290,18 @@ export const RestaurantPage: React.FC = () => {
               className="space-y-3 scroll-mt-32"
             >
               <h2 className="font-display text-lg font-extrabold">{cat}</h2>
-              <div className="grid md:grid-cols-2 gap-3.5">
+              <div className="grid md:grid-cols-2 gap-4">
                 {catItems.map((item) => {
                   const matchingCartItems = cartItems.filter((c) => c.menuItemId === item.id);
                   const qtyInCart = matchingCartItems.reduce((a, b) => a + b.qty, 0);
 
                   return (
-                    <Card key={item.id} className="p-4 flex items-center justify-between gap-3.5">
+                    <Card key={item.id} className="p-4 flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <VegMarker isVeg={item.isVeg} />
                           {item.isPopular && <Badge variant="orange">Bestseller</Badge>}
+                          <Badge variant="neutral" className="text-[10px] py-0">{item.region}</Badge>
                         </div>
                         <h3 className="font-display font-bold text-sm sm:text-base">{item.name}</h3>
                         <p className="font-bold text-sm">{formatINR(item.price)}</p>
@@ -266,10 +309,10 @@ export const RestaurantPage: React.FC = () => {
                       </div>
 
                       <div className="flex flex-col items-center gap-2 shrink-0">
-                        <img
+                        <FoodImage
                           src={item.imageUrl}
                           alt={item.name}
-                          className="w-24 h-20 rounded-xl object-cover border border-border"
+                          containerClassName="w-28 h-24 rounded-xl border border-border shadow-sm"
                         />
                         {qtyInCart > 0 ? (
                           <div className="inline-flex items-center gap-2 rounded-full bg-primary text-white px-2.5 py-1 text-xs font-bold">
@@ -353,9 +396,7 @@ export const RestaurantPage: React.FC = () => {
                             if (grp.multiSelect) {
                               return {
                                 ...prev,
-                                [grp.name]: selected
-                                  ? cur.filter((x) => x !== ch.label)
-                                  : [...cur, ch.label],
+                                [grp.name]: selected ? cur.filter((x) => x !== ch.label) : [...cur, ch.label],
                               };
                             }
                             return { ...prev, [grp.name]: [ch.label] };

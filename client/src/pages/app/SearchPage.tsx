@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock, Plus, Search as SearchIcon, SlidersHorizontal, Star, Trash2, TrendingUp, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CUISINE_OPTIONS } from '@shared/constants';
+import { ALL_REGIONS, CUISINE_OPTIONS, MULTI_CUISINE_REGION, TN_REGIONS } from '@shared/constants';
 import type { MenuItem, Restaurant } from '@shared/types';
 import { EmptyIllustration, VegMarker } from '@/components/illustrations/CampusPoolArt';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
+import { FoodImage } from '@/components/ui/FoodImage';
 import { Badge, Button, Card, Input, Modal, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/lib/api';
 import { cn, formatINR } from '@/lib/utils';
@@ -16,14 +17,13 @@ function HighlightText({ text, query }: { text: string; query: string }) {
   if (!query.trim()) return <>{text}</>;
   const idx = text.toLowerCase().indexOf(query.trim().toLowerCase());
   if (idx === -1) return <>{text}</>;
-  const before = text.slice(0, idx);
-  const match = text.slice(idx, idx + query.trim().length);
-  const after = text.slice(idx + query.trim().length);
   return (
     <>
-      {before}
-      <mark className="bg-primary/25 text-current rounded px-0.5">{match}</mark>
-      {after}
+      {text.slice(0, idx)}
+      <mark className="bg-primary/25 text-current rounded px-0.5">
+        {text.slice(idx, idx + query.trim().length)}
+      </mark>
+      {text.slice(idx + query.trim().length)}
     </>
   );
 }
@@ -39,6 +39,7 @@ export const SearchPage: React.FC = () => {
   const [tab, setTab] = useState<'dishes' | 'restaurants'>('dishes');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
+  const [region, setRegion] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
   const [minRating, setMinRating] = useState(0);
   const [maxPrice, setMaxPrice] = useState(400);
@@ -55,9 +56,10 @@ export const SearchPage: React.FC = () => {
     queryKey: ['search-suggest', debouncedQuery],
     queryFn: () =>
       apiFetch<{
-        dishes: Array<{ id: string; name: string; price: number; isVeg: boolean; restaurantId: string; restaurantName: string }>;
-        restaurants: Array<{ id: string; name: string; rating: number }>;
+        dishes: Array<{ id: string; name: string; price: number; region: string; isVeg: boolean; restaurantId: string; restaurantName: string }>;
+        restaurants: Array<{ id: string; name: string; region: string; rating: number }>;
         cuisines: string[];
+        regions: string[];
         trending: string[];
       }>(`/api/search/suggest?q=${encodeURIComponent(debouncedQuery)}`),
   });
@@ -69,11 +71,12 @@ export const SearchPage: React.FC = () => {
   });
 
   const { data: resultsData, isLoading } = useQuery({
-    queryKey: ['search-results', debouncedQuery, campus?.id, vegOnly, minRating, maxPrice, maxTime, cuisine, sort],
+    queryKey: ['search-results', debouncedQuery, campus?.id, region, vegOnly, minRating, maxPrice, maxTime, cuisine, sort],
     queryFn: () => {
       const params = new URLSearchParams({
         q: debouncedQuery,
         campus: campus?.id || 'campus-1',
+        region,
         veg: String(vegOnly),
         rating: String(minRating),
         maxPrice: String(maxPrice),
@@ -134,7 +137,7 @@ export const SearchPage: React.FC = () => {
                   setShowSuggest(false);
                 }
               }}
-              placeholder="Search biryani, dosa, paneer roll, restaurants..."
+              placeholder="Search Ambur biryani, kothu parotta, Kongu, Chettinad..."
               className="pl-10 pr-9"
               aria-label="Search dishes and restaurants"
             />
@@ -148,7 +151,6 @@ export const SearchPage: React.FC = () => {
               </button>
             )}
 
-            {/* Debounced Suggestions Dropdown */}
             {showSuggest && debouncedQuery.trim().length > 0 && suggestData && (
               <Card className="absolute top-full left-0 right-0 mt-1.5 z-40 p-3 shadow-2xl space-y-3 max-h-80 overflow-y-auto">
                 {suggestData.dishes.length > 0 && (
@@ -174,7 +176,6 @@ export const SearchPage: React.FC = () => {
                     ))}
                   </div>
                 )}
-
                 {suggestData.restaurants.length > 0 && (
                   <div>
                     <p className="text-[11px] font-bold uppercase text-muted-foreground px-2 mb-1">Restaurants</p>
@@ -192,23 +193,6 @@ export const SearchPage: React.FC = () => {
                     ))}
                   </div>
                 )}
-
-                {suggestData.cuisines.length > 0 && (
-                  <div>
-                    <p className="text-[11px] font-bold uppercase text-muted-foreground px-2 mb-1">Cuisines</p>
-                    <div className="flex flex-wrap gap-1.5 px-2">
-                      {suggestData.cuisines.map((c) => (
-                        <button
-                          key={c}
-                          onMouseDown={() => setCuisine(c)}
-                          className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-semibold"
-                        >
-                          {c}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </Card>
             )}
           </div>
@@ -217,6 +201,34 @@ export const SearchPage: React.FC = () => {
             <SlidersHorizontal className="h-4 w-4" />
             <span className="hidden sm:inline">Filters</span>
           </Button>
+        </div>
+
+        {/* Explore by Region Row (TN regions + separate Multi-cuisine pill) */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {TN_REGIONS.map((reg) => (
+            <button
+              key={reg.id}
+              onClick={() => setRegion(region === reg.id ? '' : reg.id)}
+              className={cn(
+                'shrink-0 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer',
+                region === reg.id ? 'bg-primary text-white border-primary' : 'bg-surface border-border hover:border-primary/40',
+              )}
+            >
+              {reg.label}
+            </button>
+          ))}
+          <span className="h-4 w-px bg-border shrink-0" />
+          <button
+            onClick={() => setRegion(region === MULTI_CUISINE_REGION ? '' : MULTI_CUISINE_REGION)}
+            className={cn(
+              'shrink-0 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer',
+              region === MULTI_CUISINE_REGION
+                ? 'bg-charcoal text-white border-charcoal'
+                : 'bg-surface border-border hover:border-primary/40',
+            )}
+          >
+            {MULTI_CUISINE_REGION}
+          </button>
         </div>
 
         {/* Quick Filter & Sort Strip */}
@@ -293,7 +305,7 @@ export const SearchPage: React.FC = () => {
               <TrendingUp className="h-3.5 w-3.5 text-primary" /> Trending on Campus
             </span>
             <div className="flex flex-wrap gap-2">
-              {(suggestData?.trending || ['Biryani', 'Masala Dosa', 'Paneer Roll', 'Momos', 'Veg Thali']).map((t) => (
+              {(suggestData?.trending || ['Ambur Biryani', 'Kothu Parotta', 'Jigarthanda', 'Chicken Chettinad']).map((t) => (
                 <button
                   key={t}
                   onClick={() => {
@@ -302,7 +314,7 @@ export const SearchPage: React.FC = () => {
                   }}
                   className="rounded-full bg-primary/10 text-primary px-3.5 py-1.5 text-xs font-bold hover:bg-primary/20 cursor-pointer"
                 >
-                  🔥 {t}
+                  {t}
                 </button>
               ))}
             </div>
@@ -335,21 +347,19 @@ export const SearchPage: React.FC = () => {
       {/* Results List */}
       {isLoading ? (
         <div className="grid sm:grid-cols-2 gap-4">
-          {[1, 2, 3, 4].map((i) => (
-            <Skeleton key={i} className="h-32" />
-          ))}
+          {[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-32" />)}
         </div>
       ) : tab === 'dishes' ? (
         dishes.length === 0 ? (
           <Card className="p-8 text-center space-y-3">
             <EmptyIllustration icon="search" />
             <p className="font-display font-bold">No dishes matched your filters</p>
-            <p className="text-xs text-muted-foreground">Try clearing price/veg filters or searching &ldquo;Biryani&rdquo;.</p>
             <Button
               size="sm"
               variant="outline"
               onClick={() => {
                 setRawQuery('');
+                setRegion('');
                 setVegOnly(false);
                 setMinRating(0);
                 setMaxPrice(400);
@@ -364,8 +374,9 @@ export const SearchPage: React.FC = () => {
             {dishes.map((dish) => (
               <Card key={dish.id} className="p-4 flex gap-3.5 items-center justify-between">
                 <div className="flex-1 min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <VegMarker isVeg={dish.isVeg} />
+                    <Badge variant="orange" className="text-[10px] py-0">{dish.region}</Badge>
                     <Link
                       to={`/app/restaurants/${dish.restaurantId}`}
                       className="text-xs font-semibold text-primary hover:underline truncate"
@@ -385,10 +396,10 @@ export const SearchPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex flex-col items-center gap-2 shrink-0">
-                  <img
+                  <FoodImage
                     src={dish.imageUrl}
                     alt={dish.name}
-                    className="w-20 h-20 rounded-xl object-cover border border-border"
+                    containerClassName="w-24 h-20 rounded-xl border border-border"
                   />
                   <Button size="sm" variant="secondary" onClick={() => handleQuickAdd(dish)}>
                     <Plus className="h-3.5 w-3.5" /> Add
@@ -408,7 +419,7 @@ export const SearchPage: React.FC = () => {
           {restaurants.map((r) => (
             <Link key={r.id} to={`/app/restaurants/${r.id}`}>
               <Card className="overflow-hidden hover:border-primary/45 transition-all">
-                <img src={r.coverUrl} alt={r.name} className="h-32 w-full object-cover" />
+                <FoodImage src={r.coverUrl} alt={r.name} containerClassName="h-32 w-full" overlayGradient />
                 <div className="p-4 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-display font-bold text-sm truncate">
@@ -418,7 +429,10 @@ export const SearchPage: React.FC = () => {
                       <Star className="h-3 w-3 fill-current" /> {r.rating}
                     </Badge>
                   </div>
-                  <p className="text-xs text-muted-foreground truncate">{r.cuisines.join(' • ')}</p>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="orange" className="text-[10px] py-0">{r.region}</Badge>
+                    <p className="text-xs text-muted-foreground truncate">{r.cuisines.join(' • ')}</p>
+                  </div>
                 </div>
               </Card>
             </Link>
@@ -426,12 +440,12 @@ export const SearchPage: React.FC = () => {
         </div>
       )}
 
-      {/* Filters Modal / Bottom Sheet */}
+      {/* Filters Modal */}
       <Modal
         open={filtersOpen}
         onOpenChange={setFiltersOpen}
         title="Filter & Sort"
-        description="Customize dishes & restaurants for your campus batch."
+        description="Filter by region, diet, price, and prep time."
       >
         <div className="space-y-5">
           <label className="flex items-center justify-between text-sm font-semibold cursor-pointer">
@@ -443,6 +457,24 @@ export const SearchPage: React.FC = () => {
               className="h-4 w-4 accent-[#FC8019]"
             />
           </label>
+
+          <div className="space-y-2">
+            <p className="text-xs font-bold">Region</p>
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_REGIONS.map((reg) => (
+                <button
+                  key={reg}
+                  onClick={() => setRegion((prev) => (prev === reg ? '' : reg))}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer',
+                    region === reg ? 'bg-primary text-white border-primary' : 'border-border',
+                  )}
+                >
+                  {reg}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div>
             <div className="flex justify-between text-xs font-bold mb-1.5">
@@ -456,22 +488,6 @@ export const SearchPage: React.FC = () => {
               step={20}
               value={maxPrice}
               onChange={(e) => setMaxPrice(Number(e.target.value))}
-              className="w-full accent-[#FC8019]"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs font-bold mb-1.5">
-              <span>Max Kitchen Prep Time</span>
-              <span className="text-primary">{maxTime} min</span>
-            </div>
-            <input
-              type="range"
-              min={10}
-              max={45}
-              step={5}
-              value={maxTime}
-              onChange={(e) => setMaxTime(Number(e.target.value))}
               className="w-full accent-[#FC8019]"
             />
           </div>
@@ -500,6 +516,7 @@ export const SearchPage: React.FC = () => {
               className="flex-1"
               onClick={() => {
                 setVegOnly(false);
+                setRegion('');
                 setMinRating(0);
                 setMaxPrice(400);
                 setMaxTime(40);

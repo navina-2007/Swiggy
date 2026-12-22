@@ -2,9 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Award,
   Bell,
+  Bike,
   ChevronRight,
-  FlaskConical,
-  Gauge,
   Home,
   MapPin,
   Moon,
@@ -12,11 +11,13 @@ import {
   Search,
   ShoppingBag,
   Sun,
+  Tag,
   User as UserIcon,
   Users,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { FICTIONAL_COLLEGE_DISCLAIMER } from '@shared/constants';
 import type { Campus, NotificationItem } from '@shared/types';
 import { CampusPoolLogo } from '@/components/illustrations/CampusPoolArt';
 import { Badge, Button, Modal } from '@/components/ui/Primitives';
@@ -30,17 +31,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navigate = useNavigate();
   const qc = useQueryClient();
 
-  const {
-    theme,
-    toggleTheme,
-    user,
-    profile,
-    campus,
-    setAuth,
-    timeFactor,
-    setTimeFactor,
-    pushToast,
-  } = useAppStore();
+  const { theme, toggleTheme, user, profile, campus, setAuth, pushToast } = useAppStore();
   const cartItems = useCartStore((s) => s.items);
   const totalCartItems = cartItems.reduce((a, b) => a + b.qty, 0);
   const cartSubtotal = cartItems.reduce((a, b) => a + b.unitPrice * b.qty, 0);
@@ -58,36 +49,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     queryFn: () => apiFetch<{ campuses: Campus[] }>('/api/campuses'),
   });
 
-  // Subscribe to SSE notifications
+  // Subscribe to SSE notifications with automatic reconnect backoff
   useEffect(() => {
     if (!user) return;
-    const es = new EventSource('/api/notifications/stream', { withCredentials: true });
-    es.addEventListener('notification', (ev) => {
-      try {
-        const n = JSON.parse((ev as MessageEvent).data) as NotificationItem;
-        pushToast({ title: n.title, description: n.body, variant: 'success' });
-        qc.invalidateQueries({ queryKey: ['notifications'] });
-        qc.invalidateQueries({ queryKey: ['batches'] });
-        qc.invalidateQueries({ queryKey: ['orders'] });
-      } catch {
-        // ignore parse errors
-      }
-    });
-    return () => es.close();
-  }, [user, pushToast, qc]);
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
 
-  const handleTimeFactor = async (factor: 1 | 10 | 60) => {
-    try {
-      await apiFetch('/api/demo/time-factor', {
-        method: 'POST',
-        body: JSON.stringify({ factor }),
+    const connect = () => {
+      if (closed) return;
+      es = new EventSource('/api/notifications/stream', { withCredentials: true });
+      es.addEventListener('notification', (ev) => {
+        try {
+          const n = JSON.parse((ev as MessageEvent).data) as NotificationItem;
+          pushToast({ title: n.title, description: n.body, variant: 'success' });
+          qc.invalidateQueries({ queryKey: ['notifications'] });
+          qc.invalidateQueries({ queryKey: ['batches'] });
+          qc.invalidateQueries({ queryKey: ['orders'] });
+        } catch {
+          // ignore parse errors
+        }
       });
-      setTimeFactor(factor);
-      pushToast({ title: `Demo speed set to ${factor}x`, description: 'Batch timers & rider movement scaled.' });
-    } catch {
-      pushToast({ title: 'Could not update speed', variant: 'danger' });
-    }
-  };
+      es.onerror = () => {
+        es?.close();
+        if (!closed) {
+          retryTimer = setTimeout(connect, 4000);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      es?.close();
+    };
+  }, [user, pushToast, qc]);
 
   const handleSelectCampus = async (c: Campus) => {
     try {
@@ -98,8 +95,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       setAuth({ user: updated.user, profile: updated.profile, campus: updated.campus });
       setCampusModalOpen(false);
       qc.invalidateQueries({ queryKey: ['batches'] });
+      qc.invalidateQueries({ queryKey: ['campus-slots'] });
       qc.invalidateQueries({ queryKey: ['restaurants'] });
-      pushToast({ title: `Switched to ${c.shortName}`, description: `${c.distanceFromCityKm} km from city`, variant: 'success' });
+      qc.invalidateQueries({ queryKey: ['vouchers'] });
+      pushToast({
+        title: `Switched to ${c.shortName}`,
+        description: `Drop point: ${c.mainGateName}`,
+        variant: 'success',
+      });
     } catch {
       pushToast({ title: 'Failed to switch campus', variant: 'danger' });
     }
@@ -110,18 +113,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navLinks = [
     { to: '/app', label: 'Home', icon: Home, end: true },
     { to: '/app/search', label: 'Search', icon: Search },
+    { to: '/app/offers', label: 'Offers & Vouchers', icon: Tag },
     { to: '/app/orders', label: 'Orders', icon: Package },
-    { to: '/app/groups', label: 'Group Orders', icon: Users },
+    { to: '/app/groups', label: 'Group / Bulk', icon: Users },
+    { to: '/app/rider', label: 'Rider Panel', icon: Bike },
     { to: '/app/rewards', label: 'Rewards', icon: Award },
-    { to: '/app/demo-lab', label: 'Demo Lab', icon: FlaskConical },
     { to: '/app/profile', label: 'Profile', icon: UserIcon },
   ];
 
   const mobileTabs = [
     { to: '/app', label: 'Home', icon: Home, end: true },
     { to: '/app/search', label: 'Search', icon: Search },
+    { to: '/app/offers', label: 'Offers', icon: Tag },
     { to: '/app/orders', label: 'Orders', icon: Package },
-    { to: '/app/rewards', label: 'Rewards', icon: Award },
     { to: '/app/profile', label: 'Profile', icon: UserIcon },
   ];
 
@@ -130,8 +134,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-background text-current">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col border-r border-border bg-surface sticky top-0 h-screen p-4 justify-between no-print">
-        <div className="space-y-6">
+      <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-border bg-surface sticky top-0 h-screen p-4 justify-between no-print">
+        <div className="space-y-5">
           <Link to="/app" className="block px-2 pt-1">
             <CampusPoolLogo />
           </Link>
@@ -143,9 +147,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <div className="flex items-center gap-2 min-w-0">
               <MapPin className="h-4 w-4 text-primary shrink-0" />
               <div className="min-w-0">
-                <p className="text-xs font-bold truncate">{campus?.shortName || 'Select Campus'}</p>
+                <p className="text-xs font-bold truncate">{campus?.shortName || 'Select College'}</p>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  {profile?.hostel || 'Hostel'} • Rm {profile?.room || '101'}
+                  Main Gate • {profile?.collegeIdNumber || 'Student ID'}
                 </p>
               </div>
             </div>
@@ -174,33 +178,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </nav>
         </div>
 
-        {/* Bottom Demo Controls & Theme */}
+        {/* Bottom Alerts, Theme & Fictional Note */}
         <div className="space-y-3 pt-4 border-t border-border">
-          <div className="rounded-xl bg-background/80 border border-border p-2.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-muted-foreground mb-1.5">
-              <span className="flex items-center gap-1">
-                <Gauge className="h-3.5 w-3.5 text-primary" /> Demo Speed
-              </span>
-              <span className="text-primary">{timeFactor}x</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              {([1, 10, 60] as const).map((f) => (
-                <button
-                  key={f}
-                  onClick={() => handleTimeFactor(f)}
-                  className={cn(
-                    'rounded-lg py-1 text-xs font-bold transition-colors cursor-pointer',
-                    timeFactor === f
-                      ? 'bg-primary text-white'
-                      : 'bg-surface border border-border hover:border-primary/40',
-                  )}
-                >
-                  {f}x
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="flex items-center justify-between gap-2">
             <Link
               to="/app/notifications"
@@ -222,6 +201,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {theme === 'dark' ? <Sun className="h-4 w-4 text-warning" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
+          <p className="text-[10px] text-muted-foreground text-center px-1 leading-snug">
+            {FICTIONAL_COLLEGE_DISCLAIMER}
+          </p>
         </div>
       </aside>
 
@@ -236,23 +218,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <CampusPoolLogo size={28} showText={false} />
             <div className="min-w-0">
               <p className="text-xs font-bold truncate flex items-center gap-1">
-                {campus?.shortName || 'Select Campus'}
+                {campus?.shortName || 'Select College'}
                 <ChevronRight className="h-3.5 w-3.5 text-primary" />
               </p>
               <p className="text-[11px] text-muted-foreground truncate">
-                {profile?.hostel} • Rm {profile?.room}
+                Main Gate • {campus?.distanceFromCityKm ?? 22} km
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => handleTimeFactor(timeFactor === 1 ? 10 : timeFactor === 10 ? 60 : 1)}
-              className="rounded-full border border-border px-2.5 py-1 text-[11px] font-bold text-primary bg-primary/8"
-              title="Tap to cycle demo simulation speed"
+          <div className="flex items-center gap-1">
+            <Link
+              to="/app/rider"
+              aria-label="Rider Panel"
+              className="rounded-full p-2 hover:bg-black/5 dark:hover:bg-white/10"
             >
-              {timeFactor}x
-            </button>
+              <Bike className="h-4 w-4 text-primary" />
+            </Link>
             <Link
               to="/app/notifications"
               aria-label="Notifications"
@@ -279,8 +261,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="flex-1 flex gap-6 max-w-7xl w-full mx-auto px-4 md:px-6 lg:px-8 pt-4 md:pt-6">
           <main className="flex-1 min-w-0">{children}</main>
 
-          {/* Desktop Right Rail (Cart & Quick Links) */}
-          {totalCartItems > 0 && !location.pathname.startsWith('/app/cart') && !location.pathname.startsWith('/app/demo-lab') && (
+          {totalCartItems > 0 && !location.pathname.startsWith('/app/cart') && (
             <aside className="hidden xl:block w-80 shrink-0 no-print">
               <div className="sticky top-6 rounded-2xl border border-border bg-surface p-5 shadow-soft space-y-4">
                 <div className="flex items-center justify-between">
@@ -308,7 +289,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </div>
 
                 <Button className="w-full" onClick={() => navigate('/app/cart')}>
-                  Review & Join Batch
+                  Review &amp; Join Batch
                   <ChevronRight className="h-4 w-4" />
                 </Button>
               </div>
@@ -330,7 +311,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <p className="text-xs font-bold leading-tight">
                   {totalCartItems} {totalCartItems === 1 ? 'item' : 'items'} • {formatINR(cartSubtotal)}
                 </p>
-                <p className="text-[11px] opacity-90">Join a campus pool to save up to ₹69</p>
+                <p className="text-[11px] opacity-90">One trip to Main Gate — save up to ₹69</p>
               </div>
             </div>
             <span className="text-xs font-bold flex items-center gap-1">
@@ -367,8 +348,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <Modal
         open={campusModalOpen}
         onOpenChange={setCampusModalOpen}
-        title="Select Your Campus"
-        description="Batches, restaurants, and drop points update for your campus."
+        title="Select Your College"
+        description="Batches, slots, and vouchers are isolated to your selected college. Delivery is to the Main Gate only."
       >
         <div className="space-y-2.5">
           {(campusesData?.campuses || []).map((c) => (
@@ -391,6 +372,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {c.id === campus?.id && <Badge variant="orange">Active</Badge>}
             </button>
           ))}
+          <p className="text-[11px] text-muted-foreground text-center pt-1">{FICTIONAL_COLLEGE_DISCLAIMER}</p>
         </div>
       </Modal>
     </div>

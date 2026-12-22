@@ -22,14 +22,20 @@ interface AppState {
   setAuthChecked: (v: boolean) => void;
   clearAuth: () => void;
 
-  selectedSlot: string;
-  setSelectedSlot: (slot: string) => void;
+  selectedSlotDate: 'today' | 'tomorrow';
+  setSelectedSlotDate: (d: 'today' | 'tomorrow') => void;
+
+  selectedSlot: '12:30 PM' | '7:00 PM';
+  setSelectedSlot: (slot: '12:30 PM' | '7:00 PM') => void;
 
   selectedDropPointId: string | null;
   setSelectedDropPointId: (id: string | null) => void;
 
   timeFactor: 1 | 10 | 60;
   setTimeFactor: (f: 1 | 10 | 60) => void;
+
+  simulateRider: boolean;
+  setSimulateRider: (v: boolean) => void;
 
   toasts: ToastMessage[];
   pushToast: (t: Omit<ToastMessage, 'id'>) => void;
@@ -61,14 +67,20 @@ export const useAppStore = create<AppState>()(
       setAuthChecked: (v) => set({ authChecked: v }),
       clearAuth: () => set({ user: null, profile: null, campus: null, authChecked: true }),
 
-      selectedSlot: '8:00 PM',
-      setSelectedSlot: (slot) => set({ selectedSlot: slot }),
+      selectedSlotDate: 'today',
+      setSelectedSlotDate: (selectedSlotDate) => set({ selectedSlotDate }),
+
+      selectedSlot: '7:00 PM',
+      setSelectedSlot: (selectedSlot) => set({ selectedSlot }),
 
       selectedDropPointId: null,
       setSelectedDropPointId: (id) => set({ selectedDropPointId: id }),
 
       timeFactor: 1,
       setTimeFactor: (f) => set({ timeFactor: f }),
+
+      simulateRider: true,
+      setSimulateRider: (simulateRider) => set({ simulateRider }),
 
       toasts: [],
       pushToast: (t) => {
@@ -87,6 +99,7 @@ export const useAppStore = create<AppState>()(
       name: 'campus-pool-app',
       partialize: (state) => ({
         theme: state.theme,
+        selectedSlotDate: state.selectedSlotDate,
         selectedSlot: state.selectedSlot,
         selectedDropPointId: state.selectedDropPointId,
       }),

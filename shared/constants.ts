@@ -1,20 +1,25 @@
 export const ALGO_CONSTANTS = {
   BATCH_CAPACITY: 10,
   BATCH_WINDOW_MIN: 20,
+  SLOT_CUTOFF_MIN: 45,
   MAX_PICKUPS_PER_TRIP: 3,
   MAX_PREP_GAP_MIN: 10,
-  MAX_CLUSTER_RADIUS_KM: 3,
+  MAX_CLUSTER_RADIUS_KM: 8,
   BASE_FEE: 49,
   MIN_FEE: 9,
   COST_PER_KM: 8,
-  AVG_SPEED_KMPH: 25,
+  RIDER_BASE_PAY_PER_ORDER: 18,
+  AVG_SPEED_KMPH: 28,
   MIN_BATCH_ORDERS: 2,
   SOLO_MULTIPLIER: 1.6,
   DROP_POINT_DISCOUNT: 5,
   TAX_RATE: 0.05,
+  BIKE_KM_PER_LITRE: 40,
+  PETROL_PRICE_PER_LITRE: 101,
 } as const;
 
-export const SLOT_TIMES = ['1:00 PM', '4:30 PM', '8:00 PM', '10:30 PM'] as const;
+export const SLOT_TIMES = ['12:30 PM', '7:00 PM'] as const;
+export type SlotTime = (typeof SLOT_TIMES)[number];
 
 export const FEE_TIERS = [
   { minRatio: 0, maxRatio: 0.2, fee: 49, label: '<20%', minOrdersFor10: 0 },
@@ -55,19 +60,93 @@ export type DietPreference = 'veg' | 'non-veg' | 'eggetarian' | 'jain';
 export type PaymentMethod = 'UPI' | 'CARD' | 'WALLET' | 'COD';
 export type RewardTier = 'Bronze' | 'Silver' | 'Gold';
 
-export const CUISINE_OPTIONS = [
-  'North Indian',
-  'South Indian',
-  'Biryani',
-  'Chinese & Momos',
-  'Rolls & Wraps',
-  'Street Food & Chaat',
-  'Cafe & Beverages',
-  'Desserts & Mithai',
+export const TN_REGIONS = [
+  {
+    id: 'Kongu',
+    label: 'Kongu',
+    subtitle: 'Coimbatore • Erode • Salem',
+    accent: '#C2410C',
+    highlights: 'Mutton chukka, arisi paruppu sadam, ragi kali, kola urundai',
+  },
+  {
+    id: 'Nellai',
+    label: 'Nellai',
+    subtitle: 'Tirunelveli',
+    accent: '#B45309',
+    highlights: 'Tirunelveli halwa, kothu parotta, sothi, idiyappam',
+  },
+  {
+    id: 'Arcot / Ambur',
+    label: 'Arcot / Ambur',
+    subtitle: 'Ambur • Arcot • Vellore',
+    accent: '#9A3412',
+    highlights: 'Ambur biryani, makkan peda, dalcha',
+  },
+  {
+    id: 'Chettinad',
+    label: 'Chettinad',
+    subtitle: 'Karaikudi • Sivaganga',
+    accent: '#991B1B',
+    highlights: 'Chicken chettinad, mutton kuzhambu, kuzhi paniyaram, pepper chicken',
+  },
+  {
+    id: 'Madurai',
+    label: 'Madurai',
+    subtitle: 'Temple City Specials',
+    accent: '#7C2D12',
+    highlights: 'Parotta + salna, jigarthanda, kari dosai',
+  },
+  {
+    id: 'Chennai',
+    label: 'Chennai',
+    subtitle: 'Street & Classic',
+    accent: '#0F766E',
+    highlights: 'Filter coffee, idli-vada, meals, sundal',
+  },
 ] as const;
 
-export const COUPONS: Record<string, { code: string; discountFlat: number; minSubtotal: number; description: string }> = {
-  CAMPUS20: { code: 'CAMPUS20', discountFlat: 20, minSubtotal: 149, description: '₹20 off on orders above ₹149' },
-  HOSTEL50: { code: 'HOSTEL50', discountFlat: 50, minSubtotal: 299, description: '₹50 off on group or large orders above ₹299' },
-  FIRSTPOOL: { code: 'FIRSTPOOL', discountFlat: 30, minSubtotal: 99, description: '₹30 off your Campus Pool order above ₹99' },
-};
+export const MULTI_CUISINE_REGION = 'Multi-cuisine' as const;
+
+export const ALL_REGIONS = [
+  'Kongu',
+  'Nellai',
+  'Arcot / Ambur',
+  'Chettinad',
+  'Madurai',
+  'Chennai',
+  'Multi-cuisine',
+] as const;
+
+export type RegionTag = (typeof ALL_REGIONS)[number];
+
+export const CUISINE_OPTIONS = [
+  'South Indian',
+  'Biryani',
+  'Parotta & Gravies',
+  'Street Food & Tiffin',
+  'North Indian',
+  'Chinese & Noodles',
+  'Cafe & Beverages',
+  'Bakery & Desserts',
+] as const;
+
+export const BUDGET_TIERS = [99, 149, 199] as const;
+
+export const BULK_DISCOUNT_TIERS = [
+  { minItems: 50, pct: 12, label: '50+ items: 12% off', extraPrepMin: 35 },
+  { minItems: 25, pct: 8, label: '25+ items: 8% off', extraPrepMin: 20 },
+  { minItems: 10, pct: 5, label: '10+ items: 5% off', extraPrepMin: 12 },
+] as const;
+
+export const VOUCHER_TYPES = [
+  'WELCOME',
+  'BATCH_FILL',
+  'FESTIVAL',
+  'BULK',
+  'STUDENT_ID',
+  'REFERRAL',
+] as const;
+
+export type VoucherType = (typeof VOUCHER_TYPES)[number];
+
+export const FICTIONAL_COLLEGE_DISCLAIMER = 'College names are fictional for demo purposes.';

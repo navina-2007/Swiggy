@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { ALGO_CONSTANTS } from '../../../shared/constants';
 import { profileUpdateSchema } from '../../../shared/schemas';
 import { getDb, mapCampus, mapProfile, mapUser } from '../db';
 import { AuthedRequest, clearAuthCookie, requireAuth } from '../middleware/auth';
@@ -9,12 +10,13 @@ import { validateBody } from '../middleware/validate';
 const router = Router();
 
 function computeUserStats(db: ReturnType<typeof getDb>, userId: string) {
+  const soloFee = Math.round(ALGO_CONSTANTS.BASE_FEE * ALGO_CONSTANTS.SOLO_MULTIPLIER);
   const orders = db
     .prepare(`SELECT delivery_fee, mode, status FROM orders WHERE user_id = ? AND status != 'CANCELLED'`)
     .all(userId) as { delivery_fee: number; mode: string; status: string }[];
 
   const ordersCount = orders.length;
-  const totalSaved = orders.reduce((acc, o) => acc + Math.max(0, 78 - o.delivery_fee), 0);
+  const totalSaved = orders.reduce((acc, o) => acc + Math.max(0, soloFee - o.delivery_fee), 0);
   const pooledOrders = orders.filter((o) => o.mode !== 'SOLO').length;
   const kmSaved = Number((pooledOrders * 18.4).toFixed(1));
   const co2SavedKg = Number((kmSaved * 0.12).toFixed(1));
@@ -69,11 +71,12 @@ router.patch('/', requireAuth, validateBody(profileUpdateSchema), (req: AuthedRe
       if (cur) {
         db.prepare(
           `UPDATE student_profiles
-           SET campus_id = ?, hostel = ?, room = ?, diet = ?, budget_min = ?, budget_max = ?,
+           SET campus_id = ?, college_id_number = ?, hostel = ?, room = ?, diet = ?, budget_min = ?, budget_max = ?,
                cuisines_json = ?, onboarded = ?, notify_batch_closing = ?, notify_fee_drop = ?, notify_rider_updates = ?
            WHERE user_id = ?`,
         ).run(
           data.campusId ?? cur.campus_id,
+          data.collegeIdNumber !== undefined ? data.collegeIdNumber.trim().toUpperCase() : cur.college_id_number,
           data.hostel ?? cur.hostel,
           data.room ?? cur.room,
           data.diet ?? cur.diet,

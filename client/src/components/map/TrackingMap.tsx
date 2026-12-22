@@ -1,7 +1,9 @@
 import L from 'leaflet';
 import React, { useEffect } from 'react';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import type { RouteStop } from '@shared/types';
+import type { RouteComparison, RouteStop } from '@shared/types';
+import { Fuel, Route as RouteIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/Primitives';
 
 function createNumberedIcon(label: string, bg: string, highlight = false) {
   return L.divIcon({
@@ -50,9 +52,9 @@ const FitBoundsHelper: React.FC<{ points: [number, number][] }> = ({ points }) =
   const map = useMap();
   useEffect(() => {
     if (points.length >= 2) {
-      map.fitBounds(points, { padding: [36, 36], maxZoom: 14 });
+      map.fitBounds(points, { padding: [36, 36], maxZoom: 13 });
     } else if (points.length === 1) {
-      map.setView(points[0], 13);
+      map.setView(points[0], 12);
     }
   }, [map, points]);
   return null;
@@ -61,20 +63,27 @@ const FitBoundsHelper: React.FC<{ points: [number, number][] }> = ({ points }) =
 export const TrackingMap: React.FC<{
   stops: RouteStop[];
   polyline: [number, number][];
+  alternativePolyline?: [number, number][];
   riderPosition: [number, number] | null;
+  comparison?: RouteComparison | null;
+  isPlannedRoute?: boolean;
   highlightOrderId?: string;
   fallbackCenter?: [number, number];
   heightClass?: string;
 }> = ({
   stops,
   polyline,
+  alternativePolyline = [],
   riderPosition,
+  comparison,
+  isPlannedRoute = false,
   highlightOrderId,
-  fallbackCenter = [18.525, 73.745],
+  fallbackCenter = [12.969, 80.08], // Chennai West corridor
   heightClass = 'h-72 sm:h-96',
 }) => {
   const allPoints: [number, number][] = [
     ...polyline,
+    ...alternativePolyline,
     ...stops.map((s) => [s.lat, s.lng] as [number, number]),
     ...(riderPosition ? [riderPosition] : []),
   ];
@@ -82,106 +91,92 @@ export const TrackingMap: React.FC<{
   const center = allPoints[0] || fallbackCenter;
 
   return (
-    <div className={`w-full rounded-2xl overflow-hidden border border-border ${heightClass}`}>
-      <MapContainer center={center} zoom={12} scrollWheelZoom={false} className="w-full h-full">
-        <TileLayer
-          attribution="&copy; OpenStreetMap contributors"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-        <FitBoundsHelper points={allPoints} />
+    <div className="space-y-2.5">
+      {/* Legend & Shortest-path savings chip */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="orange" className="font-bold">
+            <RouteIcon className="h-3.5 w-3.5" />
+            Shortest path (Dijkstra){isPlannedRoute ? ' — Planned' : ' — Live'}
+          </Badge>
+          {alternativePolyline.length >= 2 && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+              <span className="inline-block w-5 h-0.5 bg-zinc-400 border-t border-dashed border-zinc-500" />
+              Alternative longer route
+            </span>
+          )}
+        </div>
 
-        {polyline.length >= 2 && (
-          <Polyline positions={polyline} pathOptions={{ color: '#FC8019', weight: 4.5, opacity: 0.85 }} />
+        {comparison && comparison.kmSaved > 0 && (
+          <Badge variant="success" className="font-bold">
+            <Fuel className="h-3.5 w-3.5" />
+            Optimised route saves {comparison.kmSaved} km, {comparison.minutesSaved} min, ₹{comparison.fuelSavedRupees} fuel
+          </Badge>
         )}
+      </div>
 
-        {stops.map((stop) => {
-          const isMyDrop = Boolean(
-            highlightOrderId && stop.type === 'DROP' && stop.orderIds.includes(highlightOrderId),
-          );
-          const color = isMyDrop ? '#1BA672' : stop.type === 'PICKUP' ? '#FC8019' : '#3B82F6';
-          return (
-            <Marker
-              key={`${stop.type}-${stop.refId}-${stop.seq}`}
-              position={[stop.lat, stop.lng]}
-              icon={createNumberedIcon(String(stop.seq), color, isMyDrop)}
-            >
-              <Popup>
-                <div className="text-xs font-sans">
-                  <p className="font-bold">
-                    Stop #{stop.seq}: {stop.name}
-                  </p>
-                  <p className="text-gray-600">
-                    {stop.type === 'PICKUP' ? 'Restaurant Pickup' : isMyDrop ? 'Your Drop Point' : 'Campus Drop'} • ETA ~{stop.etaMin}m
-                  </p>
-                </div>
-              </Popup>
-            </Marker>
-          );
-        })}
+      <div className={`w-full rounded-2xl overflow-hidden border border-border ${heightClass}`}>
+        <MapContainer center={center} zoom={11} scrollWheelZoom={false} className="w-full h-full">
+          <TileLayer
+            attribution="&copy; OpenStreetMap contributors"
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+          <FitBoundsHelper points={allPoints} />
 
-        {riderPosition && (
-          <Marker position={riderPosition} icon={createRiderIcon()} zIndexOffset={500}>
-            <Popup>
-              <div className="text-xs font-sans font-bold">Campus Pool Rider (Live)</div>
-            </Popup>
-          </Marker>
-        )}
-      </MapContainer>
-    </div>
-  );
-};
+          {/* Faded alternative longer route */}
+          {alternativePolyline.length >= 2 && (
+            <Polyline
+              positions={alternativePolyline}
+              pathOptions={{ color: '#64748B', weight: 3.5, opacity: 0.45, dashArray: '8 8' }}
+            />
+          )}
 
-export const ClusterOverviewMap: React.FC<{
-  clusters: Array<{
-    id: string;
-    color: string;
-    orderCount: number;
-    stops: RouteStop[];
-    polyline: [number, number][];
-    distanceKm: number;
-  }>;
-  campusCenter: [number, number];
-  heightClass?: string;
-}> = ({ clusters, campusCenter, heightClass = 'h-80 sm:h-[420px]' }) => {
-  const allPoints: [number, number][] = [campusCenter];
-  for (const c of clusters) {
-    for (const pt of c.polyline) allPoints.push(pt);
-    for (const s of c.stops) allPoints.push([s.lat, s.lng]);
-  }
+          {/* Highlighted shortest path (dashed before pickup, solid live) */}
+          {polyline.length >= 2 && (
+            <Polyline
+              positions={polyline}
+              pathOptions={{
+                color: '#FC8019',
+                weight: 5,
+                opacity: 0.92,
+                dashArray: isPlannedRoute ? '10 8' : undefined,
+              }}
+            />
+          )}
 
-  return (
-    <div className={`w-full rounded-2xl overflow-hidden border border-border ${heightClass}`}>
-      <MapContainer center={campusCenter} zoom={12} scrollWheelZoom={false} className="w-full h-full">
-        <TileLayer
-          attribution="&copy; OpenStreetMap contributors"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-        <FitBoundsHelper points={allPoints} />
-
-        {clusters.map((c) => (
-          <React.Fragment key={c.id}>
-            {c.polyline.length >= 2 && (
-              <Polyline positions={c.polyline} pathOptions={{ color: c.color, weight: 4, opacity: 0.88 }} />
-            )}
-            {c.stops.map((stop) => (
+          {stops.map((stop) => {
+            const isGate = stop.type === 'DROP';
+            const isMyDrop = Boolean(highlightOrderId && isGate);
+            const color = isGate ? '#1BA672' : '#FC8019';
+            return (
               <Marker
-                key={`${c.id}-${stop.seq}-${stop.refId}`}
+                key={`${stop.type}-${stop.refId}-${stop.seq}`}
                 position={[stop.lat, stop.lng]}
-                icon={createNumberedIcon(stop.type === 'PICKUP' ? `P${stop.seq}` : `D`, c.color)}
+                icon={createNumberedIcon(isGate ? 'G' : String(stop.seq), color, isMyDrop || isGate)}
               >
                 <Popup>
                   <div className="text-xs font-sans">
-                    <p className="font-bold">{stop.name}</p>
-                    <p>
-                      {c.id} ({c.orderCount} orders • {c.distanceKm} km)
+                    <p className="font-bold">
+                      Stop #{stop.seq}: {stop.name}
+                    </p>
+                    <p className="text-gray-600">
+                      {stop.type === 'PICKUP' ? 'Restaurant Pickup' : 'Campus Main Gate Drop'} • ETA ~{stop.etaMin}m
                     </p>
                   </div>
                 </Popup>
               </Marker>
-            ))}
-          </React.Fragment>
-        ))}
-      </MapContainer>
+            );
+          })}
+
+          {riderPosition && !isPlannedRoute && (
+            <Marker position={riderPosition} icon={createRiderIcon()} zIndexOffset={500}>
+              <Popup>
+                <div className="text-xs font-sans font-bold">Campus Pool Rider (Live on Shortest Path)</div>
+              </Popup>
+            </Marker>
+          )}
+        </MapContainer>
+      </div>
     </div>
   );
 };

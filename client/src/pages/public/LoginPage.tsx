@@ -3,8 +3,10 @@ import { Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
+import { FICTIONAL_COLLEGE_DISCLAIMER } from '@shared/constants';
 import { loginSchema } from '@shared/schemas';
 import { z } from 'zod';
+import { CollegePicker } from '@/components/auth/CollegePicker';
 import { CampusPoolLogo } from '@/components/illustrations/CampusPoolArt';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
 import { Button, Card, Input, Modal } from '@/components/ui/Primitives';
@@ -24,11 +26,15 @@ export const LoginPage: React.FC = () => {
   const {
     register,
     handleSubmit,
+    setValue,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '', rememberMe: true },
+    defaultValues: { email: '', password: '', campusId: 'campus-1', collegeIdNumber: '', rememberMe: true },
   });
+
+  const campusId = watch('campusId') || 'campus-1';
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
@@ -54,7 +60,12 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await apiFetch<any>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: 'student@demo.com', password: 'demo1234', rememberMe: true }),
+        body: JSON.stringify({
+          email: 'student@demo.com',
+          password: 'demo1234',
+          campusId,
+          rememberMe: true,
+        }),
       });
       setAuth({ user: res.user, profile: res.profile, campus: res.campus });
       pushToast({ title: 'Signed in with Demo Account', description: 'student@demo.com', variant: 'success' });
@@ -73,17 +84,12 @@ export const LoginPage: React.FC = () => {
           </Link>
           <h1 className="font-display text-2xl font-extrabold mt-4">Welcome back, student!</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Log in to join live hostel food batches
+            Log in to join your college&apos;s Main Gate batch
           </p>
         </div>
 
         <Card className="p-6 sm:p-8 space-y-5">
-          <Button
-            type="button"
-            variant="secondary"
-            className="w-full"
-            onClick={handleDemoLogin}
-          >
+          <Button type="button" variant="secondary" className="w-full" onClick={handleDemoLogin}>
             <Sparkles className="h-4 w-4" />
             1-Click Demo Student Login (student@demo.com)
           </Button>
@@ -101,6 +107,24 @@ export const LoginPage: React.FC = () => {
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            <CollegePicker
+              id="login-college"
+              value={campusId}
+              onChange={(cid) => setValue('campusId', cid, { shouldValidate: true })}
+              error={errors.campusId?.message}
+            />
+
+            <div>
+              <label htmlFor="login-roll" className="block text-xs font-bold mb-1.5">
+                College ID / Roll Number (optional on login)
+              </label>
+              <Input
+                id="login-roll"
+                placeholder="e.g. SMIET22CS042"
+                {...register('collegeIdNumber')}
+              />
+            </div>
+
             <div>
               <label htmlFor="login-email" className="block text-xs font-bold mb-1.5">
                 Email address
@@ -165,6 +189,8 @@ export const LoginPage: React.FC = () => {
             </Link>
           </p>
         </Card>
+
+        <p className="text-center text-[11px] text-muted-foreground">{FICTIONAL_COLLEGE_DISCLAIMER}</p>
       </PageTransition>
 
       <Modal

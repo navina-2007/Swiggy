@@ -1,13 +1,13 @@
 import type Database from 'better-sqlite3';
 import type { Response } from 'express';
 import { ALGO_CONSTANTS, BatchStatus, OrderStatus } from '../../../shared/constants';
-import type { NotificationItem, RouteStop, TrackingStreamPayload } from '../../../shared/types';
+import type { NotificationItem, RouteComparison, RouteStop, TrackingStreamPayload } from '../../../shared/types';
 import { evaluateBatchState } from '../algorithms/batching';
 import { haversineKm } from '../algorithms/clustering';
 import { getDynamicFee } from '../algorithms/pricing';
 import { assignBestRider } from '../algorithms/riderAssignment';
 import { optimiseRoute } from '../algorithms/routing';
-import { getDb, hydrateBatch } from '../db';
+import { getDb, getDemoNow, getSimulateRiderEnabled, hydrateBatch, loadRoadGraph } from '../db';
 import { logger } from '../logger';
 
 const orderStreams = new Map<string, Set<Response>>();
@@ -16,7 +16,9 @@ let engineTimer: NodeJS.Timeout | null = null;
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 export function getTimeFactor(db: Database.Database = getDb()): 1 | 10 | 60 {
-  const row = db.prepare(`SELECT value FROM sim_state WHERE key = 'time_factor'`).get() as { value: string } | undefined;
+  const row = db
+    .prepare(`SELECT value FROM sim_state WHERE key = 'time_factor'`)
+    .get() as { value: string } | undefined;
   const parsed = Number(row?.value ?? 1);
   if (parsed === 10 || parsed === 60) return parsed;
   return 1;
@@ -121,13 +123,15 @@ export function buildTrackingPayload(db: Database.Database, orderId: string): Tr
   let closesAt: string | null = null;
   let stops: RouteStop[] = [];
   let polyline: [number, number][] = [];
+  let alternativePolyline: [number, number][] = [];
+  let comparison: RouteComparison | null = null;
   let distanceKm = 0;
   let etaMap: Record<string, number> = {};
 
   if (order.batch_id) {
     batch = db.prepare('SELECT * FROM batches WHERE id = ?').get(order.batch_id) as any;
     if (batch) {
-      const hydrated = hydrateBatch(db, batch);
+      const hydrated = hydrateBatch(db, batch, order.user_id);
       batchOrderCount = hydrated.orderCount;
       batchCapacity = hydrated.capacity;
       feeTier = hydrated.feeTier;
@@ -138,8 +142,52 @@ export function buildTrackingPayload(db: Database.Database, orderId: string): Tr
         if (route) {
           stops = JSON.parse(route.stops_json || '[]');
           polyline = JSON.parse(route.polyline_json || '[]');
+          alternativePolyline = JSON.parse(route.alternative_polyline_json || '[]');
+          comparison = route.comparison_json ? JSON.parse(route.comparison_json) : null;
           distanceKm = route.distance_km;
           etaMap = JSON.parse(route.eta_json || '{}');
+        }
+      } else {
+        // Compute a preview planned Dijkstra route even before batch lock (shown dashed)
+        const orderRows = db
+          .prepare(
+            `SELECT r.id as rest_id, r.name as rest_name, r.lat, r.lng, r.prep_time_min,
+                    c.main_gate_name, c.lat as gate_lat, c.lng as gate_lng,
+                    o.id as ord_id
+             FROM orders o
+             JOIN campuses c ON c.id = ?
+             JOIN order_items oi ON oi.order_id = o.id
+             JOIN menu_items m ON m.id = oi.menu_item_id
+             JOIN restaurants r ON r.id = m.restaurant_id
+             WHERE o.batch_id = ? AND o.status != 'CANCELLED'
+             GROUP BY o.id`,
+          )
+          .all(batch.campus_id, batch.id) as any[];
+        if (orderRows.length > 0) {
+          const graph = loadRoadGraph(db, batch.campus_id);
+          const preview = optimiseRoute(
+            orderRows.map((o, idx) => ({
+              orderId: o.ord_id,
+              orderLabel: `Order #${idx + 1}`,
+              restaurantId: o.rest_id,
+              restaurantName: o.rest_name,
+              restaurantLat: o.lat,
+              restaurantLng: o.lng,
+              prepTimeMin: o.prep_time_min,
+              dropPointId: `dp-${batch.campus_id}-gate`,
+              dropPointName: o.main_gate_name,
+              dropLat: o.gate_lat,
+              dropLng: o.gate_lng,
+            })),
+            undefined,
+            graph,
+          );
+          stops = preview.stops;
+          polyline = preview.polyline;
+          alternativePolyline = preview.alternativePolyline;
+          comparison = preview.comparison;
+          distanceKm = preview.distanceKm;
+          etaMap = preview.etaMinutes;
         }
       }
     }
@@ -155,14 +203,12 @@ export function buildTrackingPayload(db: Database.Database, orderId: string): Tr
   }
 
   const riderPosition = interpolatePolyline(polyline, riderProgress);
-
-  const myStopIdx = stops.findIndex((s) => s.type === 'DROP' && s.orderIds.includes(orderId));
+  const myStopIdx = stops.findIndex((s) => s.type === 'DROP');
   const totalStops = Math.max(1, stops.length);
   const completedStopEstimate = Math.floor(riderProgress * totalStops);
-  const stopsBeforeYours =
-    myStopIdx >= 0 ? Math.max(0, myStopIdx - completedStopEstimate) : 0;
+  const stopsBeforeYours = myStopIdx >= 0 ? Math.max(0, myStopIdx - completedStopEstimate) : 0;
 
-  const baseEta = etaMap[orderId] ?? 18;
+  const baseEta = etaMap[orderId] ?? (comparison?.optimisedDurationMin || 28);
   const etaMinutes =
     order.status === 'DELIVERED'
       ? 0
@@ -174,6 +220,9 @@ export function buildTrackingPayload(db: Database.Database, orderId: string): Tr
     order.status === 'DELIVERED'
       ? 0
       : Number(Math.max(0, distanceKm * (1 - riderProgress)).toFixed(1));
+
+  const isPlannedRoute =
+    order.status === 'PLACED' || order.status === 'BATCH_LOCKED' || order.status === 'PREPARING';
 
   return {
     orderId,
@@ -188,8 +237,16 @@ export function buildTrackingPayload(db: Database.Database, orderId: string): Tr
     etaMinutes,
     stopsBeforeYours,
     distanceRemainingKm,
-    stops,
+    stops: stops.map((s) => ({
+      ...s,
+      orderIds: s.orderIds.includes(orderId) ? [orderId] : [],
+    })),
     polyline,
+    alternativePolyline,
+    comparison,
+    isPlannedRoute,
+    simulateRiderEnabled: getSimulateRiderEnabled(db),
+    demoNowIso: getDemoNow(db).toISOString(),
   };
 }
 
@@ -218,18 +275,20 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
     .prepare(
       `SELECT o.id, o.user_id, o.drop_point_id, o.delivery_fee,
               dp.name as dp_name, dp.lat as dp_lat, dp.lng as dp_lng,
-              c.lat as campus_lat, c.lng as campus_lng
+              c.lat as campus_lat, c.lng as campus_lng, c.main_gate_name
        FROM orders o
        JOIN campuses c ON c.id = ?
        LEFT JOIN drop_points dp ON dp.id = o.drop_point_id
-       WHERE o.batch_id = ? AND o.status != 'CANCELLED'`,
+       WHERE o.batch_id = ? AND o.status != 'CANCELLED'
+       ORDER BY o.created_at ASC`,
     )
     .all(batch.campus_id, batchId) as any[];
 
   if (orderRows.length === 0) return;
 
   const routeInputs: Parameters<typeof optimiseRoute>[0] = [];
-  for (const o of orderRows) {
+  for (let idx = 0; idx < orderRows.length; idx++) {
+    const o = orderRows[idx];
     const firstItem = db
       .prepare(
         `SELECT r.id as rest_id, r.name as rest_name, r.lat, r.lng, r.prep_time_min
@@ -244,13 +303,14 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
     if (!firstItem) continue;
     routeInputs.push({
       orderId: o.id,
+      orderLabel: `Order #${idx + 1}`,
       restaurantId: firstItem.rest_id,
       restaurantName: firstItem.rest_name,
       restaurantLat: firstItem.lat,
       restaurantLng: firstItem.lng,
       prepTimeMin: firstItem.prep_time_min,
-      dropPointId: o.drop_point_id || `dp-${batch.campus_id}-1`,
-      dropPointName: o.dp_name || 'Main Hostel Gate',
+      dropPointId: o.drop_point_id || `dp-${batch.campus_id}-gate`,
+      dropPointName: o.dp_name || o.main_gate_name,
       dropLat: o.dp_lat ?? o.campus_lat,
       dropLng: o.dp_lng ?? o.campus_lng,
     });
@@ -259,20 +319,22 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
   const riders = db.prepare('SELECT * FROM simulated_riders').all() as any[];
   const activeLoads = new Map<string, number>();
   const busyBatches = db
-    .prepare(`SELECT rider_id FROM batches WHERE status IN ('LOCKED','PREPARING','PICKED_UP','EN_ROUTE') AND rider_id IS NOT NULL`)
+    .prepare(
+      `SELECT rider_id FROM batches WHERE status IN ('LOCKED','PREPARING','PICKED_UP','EN_ROUTE') AND rider_id IS NOT NULL`,
+    )
     .all() as { rider_id: string }[];
   for (const bb of busyBatches) {
     activeLoads.set(bb.rider_id, (activeLoads.get(bb.rider_id) ?? 0) + 1);
   }
 
-  const firstLat = routeInputs[0]?.restaurantLat ?? 18.545;
-  const firstLng = routeInputs[0]?.restaurantLng ?? 73.776;
+  const firstLat = routeInputs[0]?.restaurantLat ?? 12.996;
+  const firstLng = routeInputs[0]?.restaurantLng ?? 80.198;
   const assignment = assignBestRider(
     riders.map((r) => ({
       id: r.id,
       name: r.name,
-      lat: r.current_lat ?? 18.545,
-      lng: r.current_lng ?? 73.776,
+      lat: r.current_lat ?? 12.996,
+      lng: r.current_lng ?? 80.198,
       currentLoad: activeLoads.get(r.id) ?? 0,
       status: r.status,
     })),
@@ -281,9 +343,11 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
   );
 
   const chosenRider = assignment ? riders.find((r) => r.id === assignment.riderId) : riders[0];
+  const graph = loadRoadGraph(db, batch.campus_id);
   const opt = optimiseRoute(
     routeInputs,
     chosenRider ? { lat: chosenRider.current_lat, lng: chosenRider.current_lng } : undefined,
+    graph,
   );
 
   const routeId = `route-${batchId}`;
@@ -291,20 +355,25 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
 
   const tx = db.transaction(() => {
     db.prepare(
-      `INSERT OR REPLACE INTO routes (id, batch_id, stops_json, polyline_json, distance_km, eta_json)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO routes (id, batch_id, stops_json, polyline_json, alternative_polyline_json, distance_km, eta_json, comparison_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       routeId,
       batchId,
       JSON.stringify(opt.stops),
       JSON.stringify(opt.polyline),
+      JSON.stringify(opt.alternativePolyline),
       opt.distanceKm,
       JSON.stringify(opt.etaMinutes),
+      JSON.stringify(opt.comparison),
     );
 
-    db.prepare(
-      `UPDATE batches SET status = 'LOCKED', fee_tier = ?, route_id = ?, rider_id = ? WHERE id = ?`,
-    ).run(feeTier, routeId, chosenRider?.id ?? null, batchId);
+    db.prepare(`UPDATE batches SET status = 'LOCKED', fee_tier = ?, route_id = ?, rider_id = ? WHERE id = ?`).run(
+      feeTier,
+      routeId,
+      chosenRider?.id ?? null,
+      batchId,
+    );
 
     if (chosenRider) {
       db.prepare(`UPDATE simulated_riders SET status = 'ASSIGNED' WHERE id = ?`).run(chosenRider.id);
@@ -312,15 +381,11 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
 
     db.prepare(`UPDATE orders SET status = 'BATCH_LOCKED' WHERE batch_id = ? AND status = 'PLACED'`).run(batchId);
     db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, '0')`).run(`batch_progress:${batchId}`);
-    db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, ?)`).run(
-      `batch_stage_elapsed:${batchId}`,
-      '0',
-    );
+    db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, '0')`).run(`batch_stage_elapsed:${batchId}`);
   });
 
   tx();
 
-  // Notify batch participants
   const uniqueUsers = [...new Set(orderRows.map((o) => o.user_id))];
   for (const uid of uniqueUsers) {
     createNotification(
@@ -328,7 +393,7 @@ export function lockAndRouteBatch(db: Database.Database, batchId: string): void 
       uid,
       'BATCH_LOCKED',
       `Batch locked at ₹${feeTier}!`,
-      `${orderRows.length} students pooled together. ${chosenRider?.name || 'Rider'} assigned to your route.`,
+      `${orderRows.length} orders, 1 rider, 1 trip to Main Gate. Optimised route saves ${opt.comparison.kmSaved} km.`,
     );
   }
   broadcastBatchOrders(db, batchId);
@@ -372,7 +437,11 @@ function updateUserRewardPoints(db: Database.Database, userId: string, delta: nu
   ).run(`rew-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, userId, delta, note, new Date().toISOString());
 }
 
-export function simulateOtherStudentsJoining(db: Database.Database, batchId: string, count = 2): { added: number; locked: boolean } {
+export function simulateOtherStudentsJoining(
+  db: Database.Database,
+  batchId: string,
+  count = 2,
+): { added: number; locked: boolean } {
   const batch = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId) as any;
   if (!batch || batch.status !== 'OPEN') return { added: 0, locked: false };
 
@@ -388,15 +457,32 @@ export function simulateOtherStudentsJoining(db: Database.Database, batchId: str
     return { added: 0, locked: true };
   }
 
-  const peerRows = db
-    .prepare(`SELECT id FROM users WHERE id LIKE 'user-peer-%' LIMIT 39`)
-    .all() as { id: string }[];
-  const menuRows = db
-    .prepare(`SELECT m.id, m.price, m.restaurant_id FROM menu_items m WHERE m.restaurant_id IN ('rest-1','rest-2','rest-3') LIMIT 24`)
-    .all() as { id: string; price: number; restaurant_id: string }[];
-  const dpRows = db
-    .prepare(`SELECT id FROM drop_points WHERE campus_id = ?`)
+  // Campus-isolated simulated peers (prefer same-college peers so colleges never mix!)
+  const sameCampusPeers = db
+    .prepare(
+      `SELECT u.id FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       WHERE u.id LIKE 'user-peer-%' AND sp.campus_id = ?
+       LIMIT 39`,
+    )
     .all(batch.campus_id) as { id: string }[];
+  const peerRows =
+    sameCampusPeers.length >= toAdd
+      ? sameCampusPeers
+      : (db.prepare(`SELECT id FROM users WHERE id LIKE 'user-peer-%' LIMIT 39`).all() as { id: string }[]);
+
+  const menuRows = db
+    .prepare(
+      `SELECT m.id, m.price, m.restaurant_id
+       FROM menu_items m
+       JOIN restaurants r ON r.id = m.restaurant_id
+       WHERE r.city_set = 'chennai' AND r.id IN ('rest-ch-1','rest-ch-2','rest-ch-3')
+       LIMIT 24`,
+    )
+    .all() as { id: string; price: number; restaurant_id: string }[];
+  const dp = db
+    .prepare(`SELECT id FROM drop_points WHERE campus_id = ? LIMIT 1`)
+    .get(batch.campus_id) as { id: string } | undefined;
 
   const oldFee = getDynamicFee(currentOrders.length, batch.capacity);
   let added = 0;
@@ -408,17 +494,32 @@ export function simulateOtherStudentsJoining(db: Database.Database, batchId: str
       existingUsers.add(peer.id);
 
       const item = menuRows[(currentOrders.length + added) % menuRows.length];
-      const dp = dpRows[(currentOrders.length + added) % Math.max(1, dpRows.length)];
       const oid = `ord-sim-${Date.now()}-${added}`;
       const newCount = currentOrders.length + added + 1;
-      const newFee = Math.max(0, getDynamicFee(newCount, batch.capacity) - 5);
+      const newFee = Math.max(0, getDynamicFee(newCount, batch.capacity) - ALGO_CONSTANTS.DROP_POINT_DISCOUNT);
       const tax = Math.round(item.price * ALGO_CONSTANTS.TAX_RATE);
       const total = item.price + tax + newFee;
 
       db.prepare(
-        `INSERT INTO orders (id, user_id, batch_id, mode, status, subtotal, tax, delivery_fee, discount, total, drop_point_id, notes, created_at)
-         VALUES (?, ?, ?, 'POOL', 'PLACED', ?, ?, ?, 5, ?, ?, NULL, ?)`,
-      ).run(oid, peer.id, batchId, item.price, tax, newFee, total, dp?.id ?? null, new Date().toISOString());
+        `INSERT INTO orders (
+           id, user_id, batch_id, mode, status, slot_date, slot_time,
+           subtotal, bulk_discount, bulk_item_count, voucher_code, voucher_discount,
+           tax, delivery_fee, discount, total, drop_point_id, notes, created_at
+         ) VALUES (?, ?, ?, 'POOL', 'PLACED', ?, ?, ?, 0, 1, NULL, 0, ?, ?, ?, ?, ?, NULL, ?)`,
+      ).run(
+        oid,
+        peer.id,
+        batchId,
+        batch.slot_date || 'today',
+        batch.slot_time,
+        item.price,
+        tax,
+        newFee,
+        ALGO_CONSTANTS.DROP_POINT_DISCOUNT,
+        total,
+        dp?.id ?? null,
+        new Date().toISOString(),
+      );
 
       db.prepare(
         `INSERT INTO order_items (id, order_id, menu_item_id, qty, options_json, price) VALUES (?, ?, ?, 1, '{}', ?)`,
@@ -448,7 +549,7 @@ export function simulateOtherStudentsJoining(db: Database.Database, batchId: str
         row.user_id,
         'FEE_DROP',
         `Delivery fee dropped to ₹${newFee}!`,
-        `${totalCount}/${batch.capacity} students are now in your ${batch.slot_time} batch.`,
+        `${totalCount}/${batch.capacity} orders are now pooled for your ${batch.slot_time} Main Gate trip.`,
       );
     }
   }
@@ -465,11 +566,11 @@ export function simulateOtherStudentsJoining(db: Database.Database, batchId: str
 }
 
 const STAGE_DURATIONS_1X: Record<string, number> = {
-  LOCKED: 45,
-  PREPARING: 90,
-  PICKED_UP: 60,
-  EN_ROUTE: 360,
-  ARRIVED: 60,
+  LOCKED: 35,
+  PREPARING: 75,
+  PICKED_UP: 45,
+  EN_ROUTE: 300,
+  ARRIVED: 45,
 };
 
 const NEXT_BATCH_STAGE: Record<string, { batchStatus: BatchStatus; orderStatus: OrderStatus; title: string; body: string }> = {
@@ -483,19 +584,19 @@ const NEXT_BATCH_STAGE: Record<string, { batchStatus: BatchStatus; orderStatus: 
     batchStatus: 'PICKED_UP',
     orderStatus: 'PICKED_UP',
     title: 'Rider picked up orders!',
-    body: 'Your Campus Pool rider has collected the food bags.',
+    body: 'Your Campus Pool rider has collected all sealed bags.',
   },
   PICKED_UP: {
     batchStatus: 'EN_ROUTE',
     orderStatus: 'EN_ROUTE',
-    title: 'On the way to campus!',
-    body: 'Follow your rider live on the map.',
+    title: 'On the way to Main Gate!',
+    body: 'Follow your rider live along the Dijkstra shortest path.',
   },
   EN_ROUTE: {
     batchStatus: 'ARRIVED',
     orderStatus: 'ARRIVED',
-    title: 'Rider arrived at campus!',
-    body: 'Head to your drop point to collect your order.',
+    title: 'Rider arrived at Main Gate!',
+    body: 'Head to the campus Main Gate to collect your order.',
   },
   ARRIVED: {
     batchStatus: 'DELIVERED',
@@ -509,12 +610,14 @@ function tickSimulation(): void {
   try {
     const db = getDb();
     const factor = getTimeFactor(db);
-    const now = new Date();
+    const simulateRider = getSimulateRiderEnabled(db);
+    const now = getDemoNow(db);
+
+    if (!simulateRider) return;
 
     // 1. Evaluate OPEN batches
     const openBatches = db.prepare(`SELECT * FROM batches WHERE status = 'OPEN'`).all() as any[];
     for (const batch of openBatches) {
-      // Accelerate closes_at when timeFactor > 1
       let closesAtIso = batch.closes_at;
       if (factor > 1) {
         const accelerated = new Date(new Date(batch.closes_at).getTime() - (factor - 1) * 1000);
@@ -571,11 +674,9 @@ function tickSimulation(): void {
             const poly = JSON.parse(route.polyline_json || '[]') as [number, number][];
             const pos = interpolatePolyline(poly, progress);
             if (pos) {
-              db.prepare(`UPDATE simulated_riders SET status = 'EN_ROUTE', current_lat = ?, current_lng = ? WHERE id = ?`).run(
-                pos[0],
-                pos[1],
-                batch.rider_id,
-              );
+              db.prepare(
+                `UPDATE simulated_riders SET status = 'EN_ROUTE', current_lat = ?, current_lng = ? WHERE id = ?`,
+              ).run(pos[0], pos[1], batch.rider_id);
             }
           }
         }
@@ -592,7 +693,9 @@ function tickSimulation(): void {
           db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, '0')`).run(elapsedKey);
 
           if (transition.batchStatus === 'DELIVERED') {
-            db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, '1')`).run(`batch_progress:${batch.id}`);
+            db.prepare(`INSERT OR REPLACE INTO sim_state (key, value) VALUES (?, '1')`).run(
+              `batch_progress:${batch.id}`,
+            );
             if (batch.rider_id) {
               db.prepare(`UPDATE simulated_riders SET status = 'IDLE' WHERE id = ?`).run(batch.rider_id);
             }

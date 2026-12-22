@@ -1,21 +1,28 @@
 import { Router } from 'express';
+import { ALGO_CONSTANTS } from '../../../shared/constants';
 import { getDb } from '../db';
 import { AuthedRequest, requireAuth } from '../middleware/auth';
 
 const router = Router();
 
+/**
+ * Private student rewards & savings wallet — strictly scoped to req.userId from JWT.
+ */
 router.get('/', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
-  const profile = db.prepare('SELECT points, tier, referral_code, campus_id FROM student_profiles WHERE user_id = ?').get(req.userId) as any;
+  const profile = db
+    .prepare('SELECT points, tier, referral_code, campus_id FROM student_profiles WHERE user_id = ?')
+    .get(req.userId) as any;
   const history = db
     .prepare(`SELECT * FROM rewards WHERE user_id = ? ORDER BY created_at DESC LIMIT 30`)
     .all(req.userId) as any[];
 
   const orders = db
-    .prepare(`SELECT delivery_fee, created_at FROM orders WHERE user_id = ? AND status != 'CANCELLED'`)
-    .all(req.userId) as { delivery_fee: number; created_at: string }[];
+    .prepare(`SELECT delivery_fee, discount, created_at FROM orders WHERE user_id = ? AND status != 'CANCELLED'`)
+    .all(req.userId) as { delivery_fee: number; discount: number; created_at: string }[];
 
-  const totalSaved = orders.reduce((acc, o) => acc + Math.max(0, 78 - o.delivery_fee), 0);
+  const soloFee = Math.round(ALGO_CONSTANTS.BASE_FEE * ALGO_CONSTANTS.SOLO_MULTIPLIER);
+  const totalSaved = orders.reduce((acc, o) => acc + Math.max(0, soloFee - o.delivery_fee), 0);
   const points = profile?.points ?? 0;
   const tier = points >= 750 ? 'Gold' : points >= 300 ? 'Silver' : 'Bronze';
   const nextTier = tier === 'Bronze' ? 'Silver' : tier === 'Silver' ? 'Gold' : null;
@@ -40,38 +47,42 @@ router.get('/', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-router.get('/leaderboard', (req, res) => {
+/**
+ * Privacy-safe anonymised campus impact summary — NEVER exposes any other user's name,
+ * userId, hostel, phone, college ID, or individual order count/savings.
+ */
+router.get('/leaderboard', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
-  const campusId = req.query.campus ? String(req.query.campus) : null;
+  const profile = db
+    .prepare('SELECT campus_id FROM student_profiles WHERE user_id = ?')
+    .get(req.userId!) as { campus_id: string } | undefined;
+  const campusId = profile?.campus_id || String(req.query.campus || 'campus-1');
 
-  const rows = db
+  const stats = db
     .prepare(
-      `SELECT u.id as user_id, u.name, u.avatar_url, sp.hostel, sp.points, sp.tier, sp.campus_id,
-              COUNT(o.id) as orders_count,
-              COALESCE(SUM(MAX(0, 78 - o.delivery_fee)), 0) as total_saved
-       FROM users u
-       JOIN student_profiles sp ON sp.user_id = u.id
-       LEFT JOIN orders o ON o.user_id = u.id AND o.status != 'CANCELLED'
-       ${campusId ? 'WHERE sp.campus_id = ?' : ''}
-       GROUP BY u.id
-       ORDER BY sp.points DESC, total_saved DESC
-       LIMIT 15`,
+      `SELECT COUNT(o.id) as total_orders,
+              COALESCE(SUM(CASE WHEN o.delivery_fee < 78 THEN 78 - o.delivery_fee ELSE 0 END), 0) as total_saved
+       FROM orders o
+       JOIN batches b ON b.id = o.batch_id
+       WHERE b.campus_id = ? AND o.status != 'CANCELLED'`,
     )
-    .all(...(campusId ? [campusId] : [])) as any[];
+    .get(campusId) as { total_orders: number; total_saved: number };
 
-  const leaderboard = rows.map((r, idx) => ({
-    rank: idx + 1,
-    userId: r.user_id,
-    name: r.name,
-    avatarUrl: r.avatar_url,
-    hostel: r.hostel,
-    points: r.points,
-    tier: r.tier,
-    totalSaved: r.total_saved,
-    ordersCount: r.orders_count,
-  }));
+  const activeBatches = (
+    db
+      .prepare(`SELECT COUNT(*) as c FROM batches WHERE campus_id = ? AND status IN ('OPEN','LOCKED','PREPARING','PICKED_UP','EN_ROUTE')`)
+      .get(campusId) as { c: number }
+  ).c;
 
-  res.json({ leaderboard });
+  res.json({
+    campusImpact: {
+      totalPooledOrders: stats.total_orders,
+      estimatedCampusSavings: stats.total_saved,
+      activeBatches,
+      note: 'Anonymised campus aggregate — individual student data is private.',
+    },
+    leaderboard: [],
+  });
 });
 
 export default router;

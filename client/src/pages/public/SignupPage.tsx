@@ -3,8 +3,10 @@ import { CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
+import { FICTIONAL_COLLEGE_DISCLAIMER } from '@shared/constants';
 import { signupSchema } from '@shared/schemas';
 import { z } from 'zod';
+import { CollegePicker } from '@/components/auth/CollegePicker';
 import { CampusPoolLogo } from '@/components/illustrations/CampusPoolArt';
 import { PageTransition } from '@/components/motion/MotionPrimitives';
 import { Button, Card, Input } from '@/components/ui/Primitives';
@@ -40,14 +42,16 @@ export const SignupPage: React.FC = () => {
   const {
     register,
     handleSubmit,
+    setValue,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<SignupValues>({
     resolver: zodResolver(signupSchema),
-    defaultValues: { name: '', email: '', phone: '', password: '' },
+    defaultValues: { name: '', email: '', phone: '', password: '', campusId: '', collegeIdNumber: '' },
   });
 
   const pwValue = watch('password') || '';
+  const campusId = watch('campusId') || '';
   const strength = passwordStrength(pwValue);
 
   const onSubmit = async (values: SignupValues) => {
@@ -69,7 +73,6 @@ export const SignupPage: React.FC = () => {
   const handleOtpChange = (idx: number, val: string) => {
     const clean = val.replace(/\D/g, '');
     if (clean.length > 1) {
-      // Paste support
       const chars = clean.slice(0, 6).split('');
       const next = [...otpDigits];
       chars.forEach((c, i) => {
@@ -109,7 +112,7 @@ export const SignupPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ email: pendingEmail, otp: code }),
       });
-      pushToast({ title: 'Phone & email verified!', variant: 'success' });
+      pushToast({ title: 'Student account verified!', variant: 'success' });
       navigate('/onboarding');
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'OTP verification failed');
@@ -130,7 +133,7 @@ export const SignupPage: React.FC = () => {
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
             {step === 'FORM'
-              ? 'Join your hostel’s pooled food batches in 60 seconds'
+              ? 'Only students from the same college share a Main Gate batch'
               : `Enter any 6 digits for ${pendingEmail} (demo mode)`}
           </p>
         </div>
@@ -144,21 +147,38 @@ export const SignupPage: React.FC = () => {
 
           {step === 'FORM' ? (
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+              <CollegePicker
+                id="su-college"
+                value={campusId}
+                onChange={(cid) => setValue('campusId', cid, { shouldValidate: true })}
+                error={errors.campusId?.message}
+              />
+
+              <div>
+                <label htmlFor="su-roll" className="block text-xs font-bold mb-1.5">
+                  College ID / Roll Number
+                </label>
+                <Input id="su-roll" placeholder="e.g. SMIET22CS042" {...register('collegeIdNumber')} />
+                {errors.collegeIdNumber && (
+                  <p className="text-xs text-danger mt-1">{errors.collegeIdNumber.message}</p>
+                )}
+              </div>
+
               <div>
                 <label htmlFor="su-name" className="block text-xs font-bold mb-1.5">Full name</label>
-                <Input id="su-name" placeholder="Aarav Sharma" {...register('name')} />
+                <Input id="su-name" placeholder="Karthik Subramanian" {...register('name')} />
                 {errors.name && <p className="text-xs text-danger mt-1">{errors.name.message}</p>}
               </div>
 
               <div>
                 <label htmlFor="su-email" className="block text-xs font-bold mb-1.5">Student email</label>
-                <Input id="su-email" type="email" placeholder="aarav@college.edu.in" {...register('email')} />
+                <Input id="su-email" type="email" placeholder="karthik@college.edu.in" {...register('email')} />
                 {errors.email && <p className="text-xs text-danger mt-1">{errors.email.message}</p>}
               </div>
 
               <div>
                 <label htmlFor="su-phone" className="block text-xs font-bold mb-1.5">10-digit Mobile</label>
-                <Input id="su-phone" type="tel" placeholder="9876543210" maxLength={10} {...register('phone')} />
+                <Input id="su-phone" type="tel" placeholder="9840123456" maxLength={10} {...register('phone')} />
                 {errors.phone && <p className="text-xs text-danger mt-1">{errors.phone.message}</p>}
               </div>
 
@@ -250,6 +270,8 @@ export const SignupPage: React.FC = () => {
             </Link>
           </p>
         </Card>
+
+        <p className="text-center text-[11px] text-muted-foreground">{FICTIONAL_COLLEGE_DISCLAIMER}</p>
       </PageTransition>
     </div>
   );

@@ -20,7 +20,7 @@ router.get('/', requireAuth, (req: AuthedRequest, res) => {
     )
     .all(req.userId, req.userId) as any[];
 
-  res.json({ groupCarts: rows.map((r) => hydrateGroupCart(db, r)) });
+  res.json({ groupCarts: rows.map((r) => hydrateGroupCart(db, r, req.userId)) });
 });
 
 router.post('/', requireAuth, validateBody(createGroupCartSchema), (req: AuthedRequest, res) => {
@@ -30,22 +30,41 @@ router.post('/', requireAuth, validateBody(createGroupCartSchema), (req: AuthedR
   const createdAt = new Date().toISOString();
 
   db.prepare(
-    `INSERT INTO group_carts (id, host_id, campus_id, title, occasion, slot_time, invite_code, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)`,
-  ).run(id, req.userId, req.body.campusId, req.body.title, req.body.occasion, req.body.slotTime, inviteCode, createdAt);
+    `INSERT INTO group_carts (id, host_id, campus_id, title, occasion, slot_date, slot_time, invite_code, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)`,
+  ).run(
+    id,
+    req.userId,
+    req.body.campusId,
+    req.body.title,
+    req.body.occasion,
+    req.body.slotDate || 'today',
+    req.body.slotTime,
+    inviteCode,
+    createdAt,
+  );
 
   const row = db.prepare('SELECT * FROM group_carts WHERE id = ?').get(id);
-  res.status(201).json({ groupCart: hydrateGroupCart(db, row) });
+  res.status(201).json({ groupCart: hydrateGroupCart(db, row, req.userId) });
 });
 
-router.get('/:code', (req, res, next) => {
+router.get('/:code', requireAuth, (req: AuthedRequest, res, next) => {
   try {
     const db = getDb();
     const row = db
       .prepare(`SELECT * FROM group_carts WHERE UPPER(invite_code) = UPPER(?) OR id = ?`)
       .get(req.params.code, req.params.code) as any;
     if (!row) throw new AppError(404, 'NOT_FOUND', 'Group cart not found. Check your invite link.');
-    res.json({ groupCart: hydrateGroupCart(db, row) });
+
+    // Campus isolation: students from a different college cannot access another college's group cart
+    const profile = db
+      .prepare(`SELECT campus_id FROM student_profiles WHERE user_id = ?`)
+      .get(req.userId!) as { campus_id: string } | undefined;
+    if (profile?.campus_id && row.campus_id !== profile.campus_id && row.host_id !== req.userId) {
+      throw new AppError(403, 'CAMPUS_MISMATCH', 'This group cart belongs to another college campus.');
+    }
+
+    res.json({ groupCart: hydrateGroupCart(db, row, req.userId) });
   } catch (err) {
     next(err);
   }
@@ -60,6 +79,13 @@ router.post('/:code/items', requireAuth, validateBody(addGroupCartItemSchema), (
     if (!cart) throw new AppError(404, 'NOT_FOUND', 'Group cart not found.');
     if (cart.status !== 'OPEN') {
       throw new AppError(400, 'GROUP_LOCKED', 'This group cart has already been locked by the host.');
+    }
+
+    const profile = db
+      .prepare(`SELECT campus_id FROM student_profiles WHERE user_id = ?`)
+      .get(req.userId!) as { campus_id: string } | undefined;
+    if (profile?.campus_id && cart.campus_id !== profile.campus_id && cart.host_id !== req.userId) {
+      throw new AppError(403, 'CAMPUS_MISMATCH', 'Students from different colleges cannot share one batch.');
     }
 
     const menuItem = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.body.menuItemId) as any;
@@ -96,7 +122,7 @@ router.post('/:code/items', requireAuth, validateBody(addGroupCartItemSchema), (
     );
 
     const updated = db.prepare('SELECT * FROM group_carts WHERE id = ?').get(cart.id);
-    res.status(201).json({ groupCart: hydrateGroupCart(db, updated) });
+    res.status(201).json({ groupCart: hydrateGroupCart(db, updated, req.userId) });
   } catch (err) {
     next(err);
   }
@@ -111,9 +137,16 @@ router.delete('/:code/items/:itemId', requireAuth, (req: AuthedRequest, res, nex
     if (!cart) throw new AppError(404, 'NOT_FOUND', 'Group cart not found.');
     if (cart.status !== 'OPEN') throw new AppError(400, 'GROUP_LOCKED', 'Group cart is locked.');
 
+    const item = db
+      .prepare(`SELECT user_id FROM group_cart_items WHERE id = ? AND group_cart_id = ?`)
+      .get(req.params.itemId, cart.id) as { user_id: string } | undefined;
+    if (item && item.user_id !== req.userId && cart.host_id !== req.userId) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the item owner or host can remove this item.');
+    }
+
     db.prepare(`DELETE FROM group_cart_items WHERE id = ? AND group_cart_id = ?`).run(req.params.itemId, cart.id);
     const updated = db.prepare('SELECT * FROM group_carts WHERE id = ?').get(cart.id);
-    res.json({ groupCart: hydrateGroupCart(db, updated) });
+    res.json({ groupCart: hydrateGroupCart(db, updated, req.userId) });
   } catch (err) {
     next(err);
   }
@@ -137,7 +170,7 @@ router.post('/:id/lock', requireAuth, (req: AuthedRequest, res, next) => {
 
     db.prepare(`UPDATE group_carts SET status = 'LOCKED' WHERE id = ?`).run(cart.id);
     const updated = db.prepare('SELECT * FROM group_carts WHERE id = ?').get(cart.id);
-    res.json({ groupCart: hydrateGroupCart(db, updated) });
+    res.json({ groupCart: hydrateGroupCart(db, updated, req.userId) });
   } catch (err) {
     next(err);
   }

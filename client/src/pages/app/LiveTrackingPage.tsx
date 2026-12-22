@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bike,
   Check,
   Clock,
-  MapPin,
+  Fuel,
   MessageSquare,
   Phone,
   ShieldCheck,
@@ -29,7 +30,7 @@ const TIMELINE_LABELS: Record<string, string> = {
   PREPARING: 'Preparing',
   PICKED_UP: 'Picked up',
   EN_ROUTE: 'On the way',
-  ARRIVED: 'Arrived at campus',
+  ARRIVED: 'Main Gate',
   DELIVERED: 'Delivered',
 };
 
@@ -45,7 +46,7 @@ export const LiveTrackingPage: React.FC = () => {
   const [cancelling, setCancelling] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<Array<{ sender: string; text: string }>>([
-    { sender: 'Rider', text: 'Namaste! Heading along the campus route shortly.' },
+    { sender: 'Rider', text: 'Vanakkam! Taking the Dijkstra shortest path straight to your Main Gate.' },
   ]);
   const [chatInput, setChatInput] = useState('');
 
@@ -61,22 +62,40 @@ export const LiveTrackingPage: React.FC = () => {
     return () => clearInterval(t);
   }, []);
 
+  // SSE subscription with automatic reconnect recovery
   useEffect(() => {
     if (!id) return;
-    const es = new EventSource(`/api/orders/${id}/stream`, { withCredentials: true });
-    es.addEventListener('tracking', (ev) => {
-      try {
-        const payload = JSON.parse((ev as MessageEvent).data) as TrackingStreamPayload;
-        setStreamData(payload);
-        if (payload.status !== data?.order?.status) {
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+
+    const connect = () => {
+      if (closed) return;
+      es = new EventSource(`/api/orders/${id}/stream`, { withCredentials: true });
+      es.addEventListener('tracking', (ev) => {
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as TrackingStreamPayload;
+          setStreamData(payload);
           qc.invalidateQueries({ queryKey: ['order', id] });
+        } catch {
+          // ignore parse errors
         }
-      } catch {
-        // ignore
-      }
-    });
-    return () => es.close();
-  }, [id, data?.order?.status, qc]);
+      });
+      es.onerror = () => {
+        es?.close();
+        if (!closed) {
+          retryTimer = setTimeout(connect, 3500);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      es?.close();
+    };
+  }, [id, qc]);
 
   const order = data?.order;
   const activeStatus = streamData?.status ?? order?.status ?? 'PLACED';
@@ -85,10 +104,20 @@ export const LiveTrackingPage: React.FC = () => {
   const closesAt = streamData?.closesAt ?? order?.batch?.closesAt ?? null;
   const stops = streamData?.stops?.length ? streamData.stops : order?.route?.stops || [];
   const polyline = streamData?.polyline?.length ? streamData.polyline : order?.route?.polyline || [];
-  const riderPosition = streamData?.riderPosition ?? (order?.rider?.currentLat && order?.rider?.currentLng ? [order.rider.currentLat, order.rider.currentLng] : null);
-  const etaMinutes = streamData?.etaMinutes ?? (order?.route?.etaMinutes?.[order.id] ?? 18);
-  const stopsBeforeYours = streamData?.stopsBeforeYours ?? 0;
-  const distRemaining = streamData?.distanceRemainingKm ?? order?.route?.distanceKm ?? 0;
+  const alternativePolyline = streamData?.alternativePolyline?.length
+    ? streamData.alternativePolyline
+    : order?.route?.alternativePolyline || [];
+  const comparison = streamData?.comparison ?? order?.route?.comparison ?? null;
+  const isPlannedRoute =
+    streamData?.isPlannedRoute ??
+    (activeStatus === 'PLACED' || activeStatus === 'BATCH_LOCKED' || activeStatus === 'PREPARING');
+  const riderPosition =
+    streamData?.riderPosition ??
+    (order?.rider?.currentLat && order?.rider?.currentLng
+      ? [order.rider.currentLat, order.rider.currentLng]
+      : null);
+  const etaMinutes = streamData?.etaMinutes ?? (order?.route?.etaMinutes?.[order?.id ?? ''] ?? comparison?.optimisedDurationMin ?? 25);
+  const distRemaining = streamData?.distanceRemainingKm ?? order?.route?.distanceKm ?? comparison?.optimisedDistanceKm ?? 0;
 
   const canCancel = activeStatus === 'PLACED' && order?.batch?.status === 'OPEN';
 
@@ -102,8 +131,8 @@ export const LiveTrackingPage: React.FC = () => {
       );
       qc.invalidateQueries({ queryKey: ['order', id] });
       pushToast({
-        title: res.locked ? 'Batch filled & locked!' : `+${res.added} peers joined!`,
-        description: res.locked ? 'Rider assigned and route calculated.' : 'Delivery fee tier updated.',
+        title: res.locked ? 'Batch filled & locked!' : `+${res.added} orders joined!`,
+        description: res.locked ? 'Rider assigned and shortest path calculated.' : 'Delivery fee tier updated.',
         variant: 'success',
       });
     } finally {
@@ -134,7 +163,7 @@ export const LiveTrackingPage: React.FC = () => {
     return (
       <div className="space-y-4">
         <Skeleton className="h-10 w-40" />
-        <Skeleton className="h-72" />
+        <Skeleton className="h-80" />
         <Skeleton className="h-44" />
       </div>
     );
@@ -178,28 +207,29 @@ export const LiveTrackingPage: React.FC = () => {
       <Card className="p-5 hero-gradient border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-primary">
-            {order.mode === 'SOLO' ? 'Solo Priority Trip' : `${order.batch?.slotTime || ''} Pooled Batch`}
+            {order.mode === 'SOLO'
+              ? 'Solo Priority Trip'
+              : `${order.slotDate === 'tomorrow' ? 'Tomorrow' : 'Today'} • ${order.slotTime} Batch • ${batchOrderCount} orders, 1 rider, 1 trip`}
           </p>
           <h1 className="font-display text-2xl font-extrabold mt-0.5">
             {activeStatus === 'CANCELLED'
               ? 'Order Cancelled'
               : activeStatus === 'DELIVERED'
-                ? 'Delivered to Drop Point!'
+                ? 'Delivered to Main Gate!'
                 : activeStatus === 'PLACED'
                   ? `Waiting for batch lock (${closesAt ? formatCountdown(closesAt, nowMs) : 'soon'})`
-                  : `Arriving in ~${etaMinutes} mins`}
+                  : `Arriving at Main Gate in ~${etaMinutes} mins`}
           </h1>
           <p className="text-xs text-muted-foreground mt-1">
-            {activeStatus === 'EN_ROUTE' || activeStatus === 'PICKED_UP'
-              ? `${stopsBeforeYours} stops before yours • ${distRemaining} km remaining`
-              : `Drop Point: ${order.dropPointName || 'Hostel Door'} • Saved ${formatINR(order.moneySaved)} vs solo`}
+            {distRemaining > 0 ? `${distRemaining} km remaining • ` : ''}
+            Drop Point: {order.dropPointName || campus?.mainGateName || 'Campus Main Gate'} • Saved {formatINR(order.moneySaved)} vs solo
           </p>
         </div>
 
         {order.batch?.status === 'OPEN' && (
           <Button onClick={handleSimulateJoin} disabled={simulating}>
             <Users className="h-4 w-4" />
-            Simulate Peers Joining (+3)
+            Simulate Peers (+3)
           </Button>
         )}
       </Card>
@@ -216,9 +246,7 @@ export const LiveTrackingPage: React.FC = () => {
                   <div
                     className={cn(
                       'w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border-2 z-10 transition-colors',
-                      done
-                        ? 'bg-primary border-primary text-white'
-                        : 'bg-surface border-border text-muted-foreground',
+                      done ? 'bg-primary border-primary text-white' : 'bg-surface border-border text-muted-foreground',
                       current && 'ring-4 ring-primary/20',
                     )}
                   >
@@ -237,31 +265,27 @@ export const LiveTrackingPage: React.FC = () => {
       {/* Map + Rider / Batch Cards */}
       <div className="grid lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 space-y-4">
-          {stops.length > 0 ? (
-            <TrackingMap
-              stops={stops}
-              polyline={polyline}
-              riderPosition={riderPosition}
-              highlightOrderId={order.id}
-              fallbackCenter={campus ? [campus.lat, campus.lng] : undefined}
-            />
-          ) : (
-            <Card className="p-8 text-center space-y-3">
-              <MapPin className="h-10 w-10 text-primary mx-auto" />
-              <h2 className="font-display font-bold text-lg">Route computes as soon as the batch locks!</h2>
-              <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                Click &ldquo;Simulate Peers Joining (+3)&rdquo; above or switch Demo Speed to 60x in the sidebar to lock this batch immediately and watch the simulated rider animate on the map.
-              </p>
-              <SteppedFeeTierBar orderCount={batchOrderCount} capacity={batchCapacity} hasDropPoint={Boolean(order.dropPointId)} />
-            </Card>
+          <TrackingMap
+            stops={stops}
+            polyline={polyline}
+            alternativePolyline={alternativePolyline}
+            riderPosition={riderPosition}
+            comparison={comparison}
+            isPlannedRoute={isPlannedRoute}
+            highlightOrderId={order.id}
+            fallbackCenter={campus ? [campus.lat, campus.lng] : undefined}
+          />
+
+          {activeStatus === 'PLACED' && (
+            <SteppedFeeTierBar orderCount={batchOrderCount} capacity={batchCapacity} hasDropPoint />
           )}
         </div>
 
         <div className="lg:col-span-4 space-y-4">
-          {/* Simulated Rider Card */}
+          {/* Assigned Rider Card */}
           <Card className="p-5 space-y-4">
-            <h2 className="font-display font-bold text-sm uppercase tracking-wider text-muted-foreground">
-              Assigned Virtual Rider
+            <h2 className="font-display font-bold text-sm uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Bike className="h-4 w-4 text-primary" /> Assigned Delivery Partner
             </h2>
             {order.rider ? (
               <>
@@ -285,7 +309,7 @@ export const LiveTrackingPage: React.FC = () => {
                     onClick={() =>
                       pushToast({
                         title: `Calling ${order.rider?.name}...`,
-                        description: `Masked student line: ${order.rider?.phone}`,
+                        description: `Masked relay: ${order.rider?.phone}`,
                       })
                     }
                   >
@@ -299,39 +323,57 @@ export const LiveTrackingPage: React.FC = () => {
             ) : (
               <div className="text-xs text-muted-foreground flex items-center gap-2">
                 <Clock className="h-4 w-4 text-primary shrink-0" />
-                Best nearby rider will be assigned automatically when batch locks.
+                One nearby partner is assigned automatically when the batch locks (or click Simulate Peers above).
               </div>
             )}
           </Card>
 
-          {/* Batch Savings Card */}
+          {/* Route Fuel & Cost Savings Card */}
+          {comparison && (
+            <Card className="p-5 space-y-2.5 border-success/30 bg-success/5">
+              <h2 className="font-display font-bold text-sm uppercase tracking-wider text-success flex items-center gap-1.5">
+                <Fuel className="h-4 w-4" /> Shortest-Path Efficiency
+              </h2>
+              <div className="flex justify-between text-xs">
+                <span>Optimised trip (Dijkstra)</span>
+                <span className="font-bold">{comparison.optimisedDistanceKm} km</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span>Naive solo trips total</span>
+                <span className="text-muted-foreground line-through">{comparison.naiveSoloDistanceKm} km</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span>Distance saved</span>
+                <span className="font-bold text-success">{comparison.kmSaved} km</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span>Fuel saved (~40 km/l @ ₹{comparison.petrolPricePerLitre}/L)</span>
+                <span className="font-bold text-success">{comparison.fuelSavedLitres} L (₹{comparison.fuelSavedRupees})</span>
+              </div>
+            </Card>
+          )}
+
+          {/* Batch Same-Trip Privacy Card */}
           <Card className="p-5 space-y-3">
             <h2 className="font-display font-bold text-sm uppercase tracking-wider text-muted-foreground">
-              Batch Impact
+              Same Trip (Anonymised)
             </h2>
-            <div className="flex items-center justify-between text-sm">
-              <span>Students in batch</span>
-              <span className="font-bold">
-                {batchOrderCount} / {batchCapacity}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span>Your delivery fee</span>
-              <span className="font-bold text-success">{formatINR(order.deliveryFee)}</span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span>Saved vs Solo</span>
-              <span className="font-bold text-success">{formatINR(order.moneySaved)}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {(order.batch?.participants || [{ label: 'Order #1', orderNumber: 1, isSelf: true }]).map((p) => (
+                <Badge key={p.label} variant={p.isSelf ? 'orange' : 'neutral'}>
+                  {p.isSelf ? `${p.label} (You)` : p.label}
+                </Badge>
+              ))}
             </div>
             <div className="rounded-xl bg-success/10 p-2.5 text-[11px] font-semibold text-success flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              Veg & Non-Veg orders packed in separate thermal bags.
+              No other student&apos;s name, phone or college ID is ever shown.
             </div>
           </Card>
 
           {activeStatus === 'DELIVERED' && !order.review && (
             <Button className="w-full" onClick={() => navigate('/app/orders')}>
-              <Star className="h-4 w-4" /> Rate Food & Rider (+20 pts)
+              <Star className="h-4 w-4" /> Rate Food &amp; Rider (+20 pts)
             </Button>
           )}
         </div>
@@ -356,7 +398,7 @@ export const LiveTrackingPage: React.FC = () => {
               setChatMessages((prev) => [
                 ...prev,
                 { sender: 'You', text: msg },
-                { sender: 'Rider', text: 'Got it! I will wait near the campus drop point.' },
+                { sender: 'Rider', text: 'Got it! I will wait near the campus Main Gate arch.' },
               ]);
               setChatInput('');
             }}

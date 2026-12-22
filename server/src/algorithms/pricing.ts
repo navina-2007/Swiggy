@@ -1,4 +1,4 @@
-import { ALGO_CONSTANTS, DeliveryMode, FEE_TIERS } from '../../../shared/constants';
+import { ALGO_CONSTANTS, BULK_DISCOUNT_TIERS, DeliveryMode, FEE_TIERS } from '../../../shared/constants';
 
 export interface FeeBreakdown {
   tierFee: number;
@@ -89,5 +89,63 @@ export function calculateDeliveryPricing(params: {
     fillRatio: Math.min(1, params.orderCount / Math.max(1, capacity)),
     nextTierNeeded: next.needed,
     nextTierFee: next.nextFee,
+  };
+}
+
+/**
+ * Computes bulk order discount percentage & extra prep-time warning.
+ * 10+ items: 5%, 25+ items: 8%, 50+ items: 12%.
+ */
+export function calculateBulkDiscount(subtotal: number, totalItems: number): {
+  pct: number;
+  discountAmount: number;
+  extraPrepMin: number;
+  tierLabel: string | null;
+} {
+  for (const tier of BULK_DISCOUNT_TIERS) {
+    if (totalItems >= tier.minItems) {
+      return {
+        pct: tier.pct,
+        discountAmount: Math.round((subtotal * tier.pct) / 100),
+        extraPrepMin: tier.extraPrepMin,
+        tierLabel: tier.label,
+      };
+    }
+  }
+  return { pct: 0, discountAmount: 0, extraPrepMin: 0, tierLabel: null };
+}
+
+/**
+ * Estimates delivery partner earnings for a pooled trip vs delivering each order solo.
+ */
+export function calculateRiderEarnings(params: {
+  ordersCount: number;
+  pooledDistanceKm: number;
+  naiveSoloDistanceKm: number;
+}): {
+  earningsPerTrip: number;
+  soloEquivalentEarnings: number;
+  earningsPerKm: number;
+  soloEarningsPerKm: number;
+} {
+  const safeOrders = Math.max(1, params.ordersCount);
+  const safePooledKm = Math.max(1, params.pooledDistanceKm);
+  const safeSoloKm = Math.max(safePooledKm, params.naiveSoloDistanceKm);
+
+  const earningsPerTrip = Math.round(
+    safeOrders * ALGO_CONSTANTS.RIDER_BASE_PAY_PER_ORDER +
+      safePooledKm * ALGO_CONSTANTS.COST_PER_KM * 0.65,
+  );
+  // Solo earnings per order (driver must travel all separate round trips)
+  const soloEquivalentEarnings = Math.round(
+    safeOrders * ALGO_CONSTANTS.RIDER_BASE_PAY_PER_ORDER +
+      safeSoloKm * ALGO_CONSTANTS.COST_PER_KM * 0.45,
+  );
+
+  return {
+    earningsPerTrip,
+    soloEquivalentEarnings,
+    earningsPerKm: Number((earningsPerTrip / safePooledKm).toFixed(1)),
+    soloEarningsPerKm: Number((soloEquivalentEarnings / safeSoloKm).toFixed(1)),
   };
 }

@@ -1,4 +1,13 @@
-import type { BatchStatus, DeliveryMode, DietPreference, OrderStatus, PaymentMethod, RewardTier } from './constants';
+import type {
+  BatchStatus,
+  DeliveryMode,
+  DietPreference,
+  OrderStatus,
+  PaymentMethod,
+  RegionTag,
+  RewardTier,
+  VoucherType,
+} from './constants';
 
 export interface ApiErrorShape {
   error: {
@@ -20,6 +29,7 @@ export interface User {
 export interface StudentProfile {
   userId: string;
   campusId: string;
+  collegeIdNumber: string;
   hostel: string;
   room: string;
   diet: DietPreference;
@@ -52,6 +62,7 @@ export interface Campus {
   slotTimes: string[];
   batchCapacity: number;
   batchWindowMin: number;
+  mainGateName: string;
 }
 
 export interface DropPoint {
@@ -67,13 +78,17 @@ export interface DropPoint {
 export interface Restaurant {
   id: string;
   name: string;
+  citySet: 'chennai' | 'trichy';
+  region: RegionTag;
   cuisines: string[];
+  priceRange: string;
   rating: number;
   reviewCount: number;
   lat: number;
   lng: number;
   prepTimeMin: number;
   coverUrl: string;
+  logoUrl: string;
   isVeg: boolean;
   distanceKm?: number;
   batchAvailable?: boolean;
@@ -96,6 +111,7 @@ export interface MenuItem {
   restaurantId: string;
   restaurantName?: string;
   category: string;
+  region: RegionTag;
   name: string;
   description: string;
   price: number;
@@ -105,17 +121,32 @@ export interface MenuItem {
   isPopular?: boolean;
 }
 
+export interface BudgetCombo {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  region: RegionTag;
+  title: string;
+  description: string;
+  price: number;
+  originalPrice: number;
+  tierCap: 99 | 149 | 199;
+  isVeg: boolean;
+  imageUrl: string;
+  items: { menuItemId: string; name: string; qty: number }[];
+}
+
 export interface BatchParticipant {
-  userId: string;
-  name: string;
-  avatarUrl: string | null;
-  hostel: string;
+  label: string;
+  orderNumber: number;
+  isSelf?: boolean;
 }
 
 export interface Batch {
   id: string;
   campusId: string;
   slotTime: string;
+  slotDate: string;
   status: BatchStatus;
   capacity: number;
   orderCount: number;
@@ -127,6 +158,7 @@ export interface Batch {
   participants: BatchParticipant[];
   nextTierNeeded: number | null;
   nextTierFee: number | null;
+  estimatedRiderEarnings?: number;
 }
 
 export interface RouteStop {
@@ -138,6 +170,21 @@ export interface RouteStop {
   lng: number;
   etaMin: number;
   orderIds: string[];
+  orderLabels?: string[];
+}
+
+export interface RouteComparison {
+  algorithm: 'dijkstra';
+  optimisedDistanceKm: number;
+  alternativeDistanceKm: number;
+  naiveSoloDistanceKm: number;
+  kmSaved: number;
+  minutesSaved: number;
+  fuelSavedLitres: number;
+  fuelSavedRupees: number;
+  optimisedDurationMin: number;
+  petrolPricePerLitre: number;
+  bikeKmPerLitre: number;
 }
 
 export interface RouteInfo {
@@ -145,8 +192,10 @@ export interface RouteInfo {
   batchId: string;
   stops: RouteStop[];
   polyline: [number, number][];
+  alternativePolyline: [number, number][];
   distanceKm: number;
   etaMinutes: Record<string, number>;
+  comparison: RouteComparison | null;
 }
 
 export interface SimulatedRider {
@@ -197,7 +246,13 @@ export interface Order {
   batchId: string | null;
   mode: DeliveryMode;
   status: OrderStatus;
+  slotDate: string;
+  slotTime: string;
   subtotal: number;
+  bulkDiscount: number;
+  bulkItemCount: number;
+  voucherCode: string | null;
+  voucherDiscount: number;
   tax: number;
   deliveryFee: number;
   discount: number;
@@ -206,6 +261,8 @@ export interface Order {
   dropPointName: string | null;
   notes: string | null;
   createdAt: string;
+  cutoffAt: string | null;
+  canEditBeforeCutoff: boolean;
   items: OrderItem[];
   payment: Payment | null;
   batch: Batch | null;
@@ -220,7 +277,8 @@ export interface GroupCartItem {
   id: string;
   groupCartId: string;
   userId: string;
-  userName: string;
+  memberLabel: string;
+  isSelf?: boolean;
   menuItemId: string;
   menuItemName: string;
   restaurantId: string;
@@ -234,16 +292,50 @@ export interface GroupCartItem {
 export interface GroupCart {
   id: string;
   hostId: string;
-  hostName: string;
+  isHost: boolean;
   campusId: string;
   title: string;
   occasion: string;
+  slotDate: string;
   slotTime: string;
   inviteCode: string;
   status: 'OPEN' | 'LOCKED' | 'ORDERED';
   orderId: string | null;
   createdAt: string;
+  totalItems: number;
+  bulkDiscountPct: number;
+  bulkExtraPrepMin: number;
   items: GroupCartItem[];
+}
+
+export interface VoucherOffer {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  type: VoucherType;
+  discountType: 'FLAT' | 'PERCENT';
+  discountValue: number;
+  maxDiscount: number;
+  minOrder: number;
+  expiresAt: string;
+  usageLimitPerUser: number;
+  campusId: string | null;
+  regionTag: RegionTag | null;
+  availabilityHint: string;
+  // Per-authenticated-user wallet fields only
+  userUsedCount: number;
+  userRemainingUses: number;
+  eligible: boolean;
+}
+
+export interface VoucherRedemptionSelf {
+  id: string;
+  voucherCode: string;
+  voucherTitle: string;
+  orderId: string;
+  discountAmount: number;
+  redeemedAt: string;
 }
 
 export interface RewardEntry {
@@ -253,18 +345,6 @@ export interface RewardEntry {
   points: number;
   note: string;
   createdAt: string;
-}
-
-export interface LeaderboardEntry {
-  rank: number;
-  userId: string;
-  name: string;
-  avatarUrl: string | null;
-  hostel: string;
-  points: number;
-  tier: RewardTier;
-  totalSaved: number;
-  ordersCount: number;
 }
 
 export interface NotificationItem {
@@ -302,57 +382,58 @@ export interface TrackingStreamPayload {
   distanceRemainingKm: number;
   stops: RouteStop[];
   polyline: [number, number][];
+  alternativePolyline: [number, number][];
+  comparison: RouteComparison | null;
+  isPlannedRoute: boolean;
+  simulateRiderEnabled: boolean;
+  demoNowIso: string;
 }
 
-export interface DemoSimulationStep {
-  stepIndex: number;
-  phase: 'ARRIVAL' | 'BUCKET' | 'CLUSTER' | 'ROUTE_NN' | 'ROUTE_2OPT' | 'DONE';
-  title: string;
-  description: string;
-  clusters: {
-    id: string;
-    color: string;
-    orderCount: number;
-    restaurants: string[];
-    stops: RouteStop[];
-    polyline: [number, number][];
-    distanceKm: number;
-  }[];
-}
-
-export interface DemoSimulationMetrics {
+export interface RiderTripSummary {
+  batchId: string;
+  campusId: string;
+  campusName: string;
+  slotDate: string;
+  slotTime: string;
+  status: BatchStatus;
+  rider: SimulatedRider | null;
+  ordersCount: number;
+  stopsSequence: RouteStop[];
   totalDistanceKm: number;
-  numTrips: number;
-  totalDeliveryCost: number;
-  fuelLiters: number;
-  co2Kg: number;
-  avgDeliveryTimeMin: number;
-  avgOrdersPerTrip: number;
+  naiveSoloDistanceKm: number;
+  earningsPerTrip: number;
+  soloEquivalentEarnings: number;
+  earningsPerKm: number;
+  soloEarningsPerKm: number;
+  comparison: RouteComparison | null;
 }
 
-export interface DemoSimulationResult {
-  campus: Campus;
-  orderCount: number;
-  capacity: number;
-  windowMin: number;
-  baseline: DemoSimulationMetrics;
-  pooled: DemoSimulationMetrics;
-  savings: {
-    distancePct: number;
-    tripsPct: number;
-    costPct: number;
-    fuelPct: number;
-    timeDiffMin: number;
-  };
-  clusters: {
-    id: string;
-    color: string;
-    orderCount: number;
-    restaurants: { id: string; name: string; lat: number; lng: number }[];
-    stops: RouteStop[];
-    polyline: [number, number][];
-    distanceKm: number;
-    estimatedDurationMin: number;
-  }[];
-  steps: DemoSimulationStep[];
+export interface DemoControlsState {
+  demoNowIso: string;
+  clockOverrideIso: string | null;
+  simulateRider: boolean;
+  timeFactor: 1 | 10 | 60;
+}
+
+export interface RoadGraphNode {
+  id: string;
+  label: string;
+  type: 'RESTAURANT' | 'JUNCTION' | 'GATE';
+  lat: number;
+  lng: number;
+}
+
+export interface RoadGraphEdge {
+  from: string;
+  to: string;
+  distanceKm: number;
+  timeMin: number;
+  isAlternative?: boolean;
+}
+
+export interface CampusRoadGraph {
+  campusId: string;
+  gateNodeId: string;
+  nodes: RoadGraphNode[];
+  edges: RoadGraphEdge[];
 }
