@@ -1,0 +1,94 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-background: #fff8f3;
+  --bg-surface: #ffffff;
+  --text-primary: #1b1b1f;
+  --text-muted: #6b6b76;
+  --border-color: #f1e6dd;
+}
+
+html.dark {
+  --bg-background: #121214;
+  --bg-surface: #1c1c20;
+  --text-primary: #f4f4f5;
+  --text-muted: #a1a1aa;
+  --border-color: #2c2c34;
+}
+
+body {
+  background-color: var(--bg-background);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+}
+
+.hero-gradient {
+  background: linear-gradient(135deg, #fff3e6 0%, #ffe4cc 50%, #fff8f3 100%);
+}
+
+html.dark .hero-gradient {
+  background: linear-gradient(135deg, #231912 0%, #1c1614 55%, #121214 100%);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(252, 128, 25, 0.28);
+  border-radius: 9999px;
+}
+
+/* Accessible focus ring */
+*:focus-visible {
+  outline: 2px solid #fc8019;
+  outline-offset: 2px;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Leaflet dark tweaks & container fix */
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif;
+  z-index: 1;
+}
+
+/* Print stylesheet for downloadable PDF receipts */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-receipt, .print-receipt * {
+    visibility: visible;
+  }
+  .print-receipt {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #ffffff !important;
+    color: #1b1b1f !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

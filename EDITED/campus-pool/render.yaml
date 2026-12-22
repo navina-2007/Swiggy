@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: campus-pool
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_PATH
+        value: ./data/campus-pool.db
+    # Note: Render Free web services do not include persistent disks.
+    # For persistent SQLite across restarts on Starter+, mount a disk at /var/data
+    # and set DATABASE_PATH=/var/data/campus-pool.db.
+    # On the Free tier, Campus Pool auto-creates and auto-seeds SQLite on every boot.
